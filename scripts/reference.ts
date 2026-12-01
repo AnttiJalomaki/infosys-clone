@@ -35,10 +35,15 @@ export function originalResponses(context: BrowserContext, mode: string) {
             !(status >= 300 && status < 400 && headers.location)
           )
             return;
-          const data = status >= 300 && status < 400 ? [] : [await res.body()];
+          if (status >= 300 && status < 400) {
+            // Chrome follows the hop without exposing its response body.
+            // Let the HTTP collector capture both Location and the original bytes.
+            enqueue.run(key, 2, key);
+            return;
+          }
           await archive(
             key,
-            Readable.from(data),
+            Readable.from([await res.body()]),
             headers["content-type"] || "application/octet-stream",
             status,
             headers.location || null,

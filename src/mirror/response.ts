@@ -5,7 +5,7 @@ import { fileOf, lookup, type Resource } from "./db";
 import { getResource, isText, Missing, readText, SourceError } from "./store";
 import { navigation } from "./navigation";
 import { searchResponse } from "./search";
-import { keyFor, source } from "./urls";
+import { asSource, keyFor, siteUrl } from "./urls";
 
 const sameHost = /(?:https?:)?\/\/infosys\.beckhoff\.com(?=[/?#"')\s<]|$)/gi;
 export function localize(text: string, type: string, origin: string) {
@@ -35,7 +35,7 @@ function storedResponse(r: Resource, request: Request) {
     etag: '"' + r.digest + '"',
     "accept-ranges": "bytes",
   });
-  if (request.headers.get("if-none-match") === headers.get("etag"))
+  if (r.status === 200 && request.headers.get("if-none-match") === headers.get("etag"))
     return new Response(null, { status: 304, headers });
   let start = 0,
     end = r.size - 1,
@@ -45,7 +45,10 @@ function storedResponse(r: Resource, request: Request) {
     start = range[1] ? Number(range[1]) : Math.max(0, r.size - Number(range[2]));
     end = range[1] && range[2] ? Math.min(Number(range[2]), end) : end;
     if (start > end || start >= r.size)
-      return new Response(null, { status: 416, headers: { "content-range": "bytes */" + r.size } });
+      return new Response(null, {
+        status: 416,
+        headers: { "content-range": "bytes */" + r.size },
+      });
     status = 206;
     headers.set("content-range", `bytes ${start}-${end}/${r.size}`);
   }
@@ -83,24 +86,30 @@ export async function serve(request: Request) {
       if (result) return result;
     }
     if (request.method !== "GET" && request.method !== "HEAD")
-      return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+      return new Response(null, {
+        status: 405,
+        headers: { allow: "GET, HEAD" },
+      });
     const key = keyFor(url);
     const stored = lookup(key);
     const nav = !stored && offline ? await navigation(url, true) : undefined;
     if (nav !== undefined) return textResponse(localize(nav, "text/html", url.origin));
     const r = stored || (await getResource(key, offline));
-    if (r.location && r.status >= 300 && r.status < 400) {
-      const target = new URL(r.location, source + r.key);
-      const location =
-        target.origin === source ? target.pathname + target.search + target.hash : target.href;
-      return new Response(null, { status: r.status, headers: { location } });
-    }
+    let response: Response | undefined;
     if (isText(r.type) && ![204, 304].includes(r.status)) {
       const original = await readText(r);
       const rewritten = localize(original, r.type, url.origin);
-      if (rewritten !== original) return textResponse(rewritten, r.type, r.status);
+      if (rewritten !== original) response = textResponse(rewritten, r.type, r.status);
     }
-    return storedResponse(r, request);
+    response ??= storedResponse(r, request);
+    if (r.location && r.status >= 300 && r.status < 400) {
+      const target = new URL(r.location, asSource(r.key));
+      response.headers.set(
+        "location",
+        siteUrl(target.href) ? target.pathname + target.search + target.hash : target.href,
+      );
+    }
+    return response;
   } catch (error) {
     if (error instanceof Missing) return textResponse(error.message, "text/plain", 503);
     console.error("[InfoSys]", error instanceof Error ? error.message : String(error));

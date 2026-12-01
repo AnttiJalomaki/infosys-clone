@@ -2,6 +2,7 @@ export const source = "https://infosys.beckhoff.com";
 export const menuPath = /^\/(english|german)\/menu\/menu\.php$/i;
 export const wrapperPath = /^\/(english|index)\.php$/i;
 export const searchPage = "/search/default.aspx";
+export const documentPath = /(?:\/|\.html?|\.php|\.aspx?)$/i;
 
 export function siteUrl(value: string, base: string | URL = source): URL | undefined {
   try {

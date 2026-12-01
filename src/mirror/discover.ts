@@ -4,7 +4,7 @@ import { db, queueWriter } from "./db";
 import { asSource, keyFor, menuPath, siteUrl } from "./urls";
 
 // Smaller priorities hydrate the dependencies needed to display the active section first.
-export function discover(key: string, type: string, body: string) {
+export function discover(key: string, type: string, body: string, status = 200) {
   const base = asSource(key);
   const enqueue = queueWriter();
   function add(value: string | undefined, priority: number) {
@@ -85,7 +85,22 @@ export function discover(key: string, type: string, body: string) {
   }
   if (base.pathname.startsWith("/content/") && /html/i.test(type)) {
     const language = base.pathname.startsWith("/content/1031/") ? "german" : "english";
-    add("/" + language + "/menu/menu.php?content=../.." + base.pathname + "&id=&ancRel=1", 35);
-    indexHtml(key, $);
+    // The published styles.js opens these two addresses on direct article visits.
+    const opensFrames =
+      /^\/content\/(?:1031|1033)\//.test(base.pathname) &&
+      $("script[src]")
+        .toArray()
+        .some((el) => siteUrl($(el).attr("src")!, documentUrl)?.pathname === "/includes/styles.js");
+    if (opensFrames) {
+      const wrapper = language === "german" ? "/index.php" : "/english.php";
+      add(wrapper + "?" + new URLSearchParams({ content: ".." + base.pathname, id: "" }), 5);
+    }
+    const menu = new URLSearchParams({
+      content: "../.." + base.pathname,
+      id: "",
+      ancRel: "1",
+    });
+    add("/" + language + "/menu/menu.php?" + menu, opensFrames ? 6 : 35);
+    if (status === 200) indexHtml(key, $);
   }
 }

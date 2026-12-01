@@ -4,14 +4,21 @@ import { promisify } from "node:util";
 import type { CheerioAPI } from "cheerio";
 import { db } from "./db";
 
-export function indexArticle(key: string, title: string, body: string) {
+export function removeArticle(key: string) {
   const sql = db();
   const old = sql.prepare("SELECT article_rowid FROM indexed_articles WHERE key=?").get(key);
-  if (old) sql.prepare("DELETE FROM articles WHERE rowid=?").run(old.article_rowid);
+  if (!old) return;
+  sql.prepare("DELETE FROM articles WHERE rowid=?").run(old.article_rowid);
+  sql.prepare("DELETE FROM indexed_articles WHERE key=?").run(key);
+}
+
+export function indexArticle(key: string, title: string, body: string) {
+  const sql = db();
+  removeArticle(key);
   const row = sql
     .prepare("INSERT INTO articles(key,title,body) VALUES(?,?,?)")
     .run(key, title, body);
-  sql.prepare("INSERT OR REPLACE INTO indexed_articles VALUES(?,?)").run(key, row.lastInsertRowid);
+  sql.prepare("INSERT INTO indexed_articles VALUES(?,?)").run(key, row.lastInsertRowid);
 }
 
 export function indexHtml(key: string, $: CheerioAPI) {

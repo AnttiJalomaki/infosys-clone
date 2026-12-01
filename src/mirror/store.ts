@@ -4,10 +4,10 @@ import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { dataDir, db, fileOf, lookup, transaction, type Resource } from "./db";
-import { indexArticle, pdfText } from "./search-index";
+import { dataDir, db, fileOf, lookup, queueWriter, transaction, type Resource } from "./db";
+import { indexArticle, pdfText, removeArticle } from "./search-index";
 import { discover } from "./discover";
-import { asSource, keyFor, searchPage } from "./urls";
+import { asSource, documentPath, keyFor, searchPage, siteUrl } from "./urls";
 
 export const isText = (type: string) => /(?:^text\/|javascript|json|xml|svg\+xml)/i.test(type);
 export function decode(bytes: Buffer, type: string) {
@@ -52,10 +52,18 @@ export async function archive(
     const digest = hash.digest("hex");
     const file = fileOf({ digest });
     await mkdir(path.dirname(file), { recursive: true });
-    const text = isText(type) && status === 200 ? decode(await readFile(tmpFile), type) : undefined;
-    if (text !== undefined && /html/i.test(type) && !text.trim())
+    const errorPage =
+      (status === 404 || status === 410) &&
+      /html/i.test(type) &&
+      documentPath.test(asSource(key).pathname);
+    const text =
+      isText(type) && (status === 200 || errorPage)
+        ? decode(await readFile(tmpFile), type)
+        : undefined;
+    if (status === 200 && text !== undefined && /html/i.test(type) && !text.trim())
       throw new Error("The origin returned an empty HTML document");
     if (
+      status === 200 &&
       text &&
       /<title>\s*(?:access denied|just a moment|ERROR: The request could not be satisfied)/i.test(
         text,
@@ -73,18 +81,15 @@ export async function archive(
           `INSERT OR REPLACE INTO resources(key,status,type,digest,size,location) VALUES(?,?,?,?,?,?)`,
         )
         .run(key, status, type, digest, size, location);
-      if (text !== undefined) discover(key, type, text);
+      if (text !== undefined) discover(key, type, text, status);
       if (pdf) indexArticle(key, pdf.title, pdf.body);
-      if (location) {
-        const to = new URL(location, asSource(key));
-        if (to.origin === asSource(key).origin) {
-          const target = to.pathname + to.search;
-          db()
-            .prepare(
-              "INSERT OR IGNORE INTO queue(key,priority) SELECT ?,2 WHERE NOT EXISTS (SELECT 1 FROM resources WHERE key=?)",
-            )
-            .run(target, target);
-        }
+      else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))
+        removeArticle(key);
+      const destination =
+        location && status >= 300 && status < 400 ? siteUrl(location, asSource(key)) : undefined;
+      if (destination) {
+        const target = keyFor(destination);
+        queueWriter().run(target, 2, target);
       }
       db().prepare("DELETE FROM queue WHERE key=?").run(key);
     });

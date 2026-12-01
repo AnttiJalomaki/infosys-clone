@@ -7,7 +7,7 @@ import mime from "mime";
 import robotsParser from "robots-parser";
 import { db, fileOf, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
 import { load } from "cheerio";
-import { indexArticle, indexHtml, pdfText } from "../src/mirror/search-index";
+import { indexArticle, indexHtml, pdfText, removeArticle } from "../src/mirror/search-index";
 import { archive, getResource, readText, SourceError } from "../src/mirror/store";
 import { asSource, keyFor, source } from "../src/mirror/urls";
 
@@ -187,19 +187,35 @@ switch (command) {
     break;
   }
   case "reindex": {
+    transaction(() => {
+      const stale = db()
+        .prepare(
+          `SELECT key FROM indexed_articles WHERE key NOT IN
+        (SELECT key FROM resources WHERE status=200 AND (type LIKE '%html%' OR type LIKE 'application/pdf%'))`,
+        )
+        .all();
+      for (const row of stale) removeArticle(String(row.key));
+    });
     const keys = db()
       .prepare(
         "SELECT key FROM resources WHERE key LIKE '/content/%' AND status=200 AND (type LIKE '%html%' OR type LIKE 'application/pdf%')",
       )
       .all();
     for (const row of keys) {
-      const r = lookup(String(row.key))!;
+      const r = lookup(String(row.key));
+      if (!r || r.status !== 200) continue;
+      const indexIfCurrent = (write: () => void) =>
+        transaction(() => {
+          const current = lookup(r.key);
+          if (current?.digest === r.digest && current.status === 200 && current.type === r.type)
+            write();
+        });
       if (r.type.startsWith("application/pdf")) {
         const pdf = await pdfText(fileOf(r), r.key);
-        transaction(() => indexArticle(r.key, pdf.title, pdf.body));
-      } else {
+        indexIfCurrent(() => indexArticle(r.key, pdf.title, pdf.body));
+      } else if (r.type.includes("html")) {
         const $ = load(await readText(r));
-        transaction(() => indexHtml(r.key, $));
+        indexIfCurrent(() => indexHtml(r.key, $));
       }
     }
     console.log("Reindexed", keys.length, "local documents");

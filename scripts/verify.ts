@@ -5,10 +5,10 @@ import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type Frame, type Page } from "playwright-core";
 import { compare, screenshot } from "./pixels";
 import { DatabaseSync } from "node:sqlite";
-import { db, lookup, statistics } from "../src/mirror/db";
-import { attachmentPair, isAttachment } from "./downloads";
+import { db, lookup, queueWriter, transaction } from "../src/mirror/db";
+import { rendersAsPage, responsePair } from "./responses";
 import { originalResponses, signature } from "./reference";
-import { menuPath, searchPage, source, siteUrl } from "../src/mirror/urls";
+import { asSource, keyFor, menuPath, searchPage, source, siteUrl } from "../src/mirror/urls";
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
@@ -37,27 +37,28 @@ const samples = [
   "/content/1033/tcinfosys3/index.html",
   "/content/1031/ipcinfosys/index.html",
 ];
-// Avoid materializing or probing missing pages merely to report coverage.
-const inventory = statistics();
-const paths = all
-  ? [
-      ...new Set([
-        "/",
-        "/index.htm",
-        "/index_en.htm",
-        ...db()
-          .prepare(
-            `SELECT key FROM resources WHERE
-  (key IN (SELECT key FROM sitemap) AND status BETWEEN 200 AND 399)
-  OR (type LIKE '%html%' AND status=200) ORDER BY key`,
-          )
-          .all()
-          .map((row) => String(row.key)),
-      ]),
-    ]
-  : explicit.length
-    ? explicit
-    : samples;
+// Read one inventory snapshot while the separate crawler keeps writing.
+function inventorySnapshot() {
+  return transaction(() => {
+    const sql = db();
+    if (!sql.prepare("SELECT 1 FROM sitemap LIMIT 1").get())
+      throw new Error("Import the source sitemaps first: bun run mirror index");
+    const enqueue = queueWriter();
+    for (const root of ["/", "/index.htm", "/index_en.htm"]) enqueue.run(root, 0, root);
+    const count = (query: string) => Number(sql.prepare(query).get()!.n);
+    return {
+      paths: sql
+        .prepare("SELECT key FROM resources ORDER BY key")
+        .all()
+        .map((row) => String(row.key)),
+      sitemap: count("SELECT count(*) n FROM sitemap WHERE key NOT IN (SELECT key FROM resources)"),
+      linked: count(`SELECT count(*) n FROM queue WHERE key NOT IN (SELECT key FROM sitemap)
+        AND key NOT IN (SELECT key FROM resources)`),
+    };
+  });
+}
+const inventory = all ? inventorySnapshot() : undefined;
+const paths = inventory?.paths ?? (explicit.length ? explicit : samples);
 for (const key of paths) {
   const url = siteUrl(key);
   if (!key.startsWith("/") || !url) throw new Error("Expected an InfoSys path: " + key);
@@ -69,14 +70,7 @@ for (const key of paths) {
   )
     throw new Error("Use verify:flows to test search terms against the local index");
 }
-if (all && !inventory.sitemapPages)
-  throw new Error("Import the source sitemaps first: bun run mirror index");
-const awaitingCapture = all
-  ? inventory.sitemapUrls -
-    inventory.storedPages -
-    inventory.storedDownloads -
-    inventory.sourceRedirects
-  : 0;
+const awaitingCapture = inventory ? inventory.sitemap + inventory.linked : 0;
 
 const headless = has("--headless") || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
 const browser = await chromium.launch({
@@ -195,15 +189,17 @@ function offsets(total: number, visible: number) {
 }
 function watch(page: Page, origin: string) {
   const errors = new Set<string>();
+  const documents = new Map<string, number>();
   page.on("response", (r) => {
-    if (r.url().startsWith(origin + "/") && r.status() >= 400)
-      errors.add(r.status() + " " + r.url().slice(origin.length));
+    if (!r.url().startsWith(origin + "/")) return;
+    if (r.request().isNavigationRequest()) documents.set(keyFor(new URL(r.url())), r.status());
+    if (r.status() >= 400) errors.add(r.status() + " " + r.url().slice(origin.length));
   });
   page.on("requestfailed", (r) => {
     const cause = r.failure()?.errorText || "unknown";
     if (cause !== "net::ERR_ABORTED") errors.add(cause + " " + r.url().replace(origin, ""));
   });
-  return errors;
+  return { errors, documents };
 }
 async function pagePair(key: string) {
   if (warmContext) {
@@ -216,8 +212,8 @@ async function pagePair(key: string) {
   }
   const ref = await originContext.newPage(),
     test = await cloneContext.newPage();
-  const originalErrors = watch(ref, source),
-    localErrors = watch(test, local);
+  const original = watch(ref, source),
+    clone = watch(test, local);
   try {
     await Promise.all([ready(ref, source + key), ready(test, local + key)]);
     const a = content(ref, key),
@@ -270,20 +266,28 @@ async function pagePair(key: string) {
     const trace = raw.trace(ref);
     const waitingFor = [...trace].filter(([, v]) => !v).map(([k]) => k);
     if (waitingFor.length) return { key, passed: false, waitingFor };
-    const missing = [...localErrors].filter((e) => !originalErrors.has(e));
-    const failedDocument = [...originalErrors].some(
-      (e) => e.startsWith("503 ") || e.endsWith(" " + expected.pathname),
-    );
+    const missing = [...clone.errors].filter((e) => !original.errors.has(e));
+    const requested = keyFor(asSource(key));
+    const statusMatches = [requested, keyFor(expected)].every((url) => {
+      const status = original.documents.get(url);
+      return (
+        status !== undefined &&
+        (status < 400 || status === 404 || status === 410) &&
+        status === clone.documents.get(url)
+      );
+    });
     return {
       key,
       title: ta,
       geometry,
       tiles,
+      sourceStatus: original.documents.get(requested),
+      localStatus: clone.documents.get(requested),
       sources: Object.fromEntries(trace),
       differingPixels: differing,
-      originalErrors: [...originalErrors],
+      originalErrors: [...original.errors],
       missing,
-      passed: geometry && !differing && !missing.length && !failedDocument,
+      passed: geometry && !differing && !missing.length && statusMatches,
     };
   } catch (error) {
     const waitingFor = [...raw.trace(ref)].filter(([, v]) => !v).map(([k]) => k);
@@ -347,11 +351,17 @@ try {
         continue;
       }
     }
-    let item;
+    let item: {
+      key: string;
+      passed: boolean;
+      sources?: Record<string, string>;
+      waitingFor?: string[];
+      error?: string;
+    };
     try {
-      item = isAttachment(key)
-        ? await attachmentPair(key, local, reference, warm)
-        : await pagePair(key);
+      item = rendersAsPage(key, lookup(keyFor(asSource(key))))
+        ? await pagePair(key)
+        : await responsePair(key, local, reference, warm);
     } catch (error) {
       if (!browser.isConnected()) throw error;
       item = { key, passed: false, error: String(error) };
@@ -383,6 +393,13 @@ const summary = {
   failed: fail,
   previouslyPassed: skipped,
   pending,
+  ...(inventory
+    ? {
+        awaitingSitemapCapture: inventory.sitemap,
+        awaitingLinkedCapture: inventory.linked,
+        awaitingPageDependencies: waiting,
+      }
+    : {}),
   log,
 };
 console.log(JSON.stringify(summary, null, 2));

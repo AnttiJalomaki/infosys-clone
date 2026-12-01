@@ -16,7 +16,7 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 ## Sivujen tallennus
 
-Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Se lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
+Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
 ```sh
 bun run mirror index
@@ -48,7 +48,9 @@ bun run verify --all --resume --headless --reference=archive --out=reports/corpu
 
 `verify:flows` vertaa kansion avaamista, artikkelin valintaa ja kielenvaihtoa julkiseen sivustoon. Hakusanalla TwinCAT se tarkistaa paikallisen tulosmäärän, sivutuksen ja artikkeliin siirtymisen ilman verkkoyhteyttä.
 
-Kokoelman tarkistus toistaa Beckhoffin alkuperäiset HTTP-vastaukset Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Liitteistä verrataan alkuperäisten ja paikallisesti tarjottujen tavujen SHA-256-tiivisteitä, pituuksia ja mediatyyppejä. Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `passed`, `failed` ja `pending` erottavat vahvistetun tuloksen keskeneräisestä. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
+Kokoelman tarkistus toistaa Beckhoffin alkuperäiset sivut Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se tarkistaa myös dokumenttipyynnön HTTP-tilan. Beckhoffin 404- ja 410-sivuista tarkistetaan sekä virhekoodi että ulkoasu. Kuvista, tyyleistä, skripteistä ja muista tiedostoista verrataan mediatyyppiä, pituutta ja SHA-256-tiivistettä. Tekstitiedostossa sallittu muunnos on sivuston omien linkkien ohjaus paikalliseen osoitteeseen. Uudelleenohjauksista verrataan lisäksi kohdeosoitetta.
+
+Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCapture` laskee puuttuvat sivukarttaosoitteet ja `awaitingLinkedCapture` muista linkeistä löytyneet puuttuvat osoitteet. `awaitingPageDependencies` kertoo, montako tallennettua sivua odottaa vielä esimerkiksi kuvaa tai valikkoa. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
 
 ## Tämän työaseman palvelut
 
