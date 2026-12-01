@@ -67,7 +67,7 @@ export async function responsePair(key: string, local: string, reference: string
   if (!resource) return { key, passed: false, waitingFor: [storedKey] };
   const request = (url: string | URL, headers?: Record<string, string>) =>
     fetch(url, {
-      headers,
+      headers: { "accept-encoding": "identity", ...headers },
       redirect: "manual",
       signal: AbortSignal.timeout(180000),
     });
@@ -82,6 +82,9 @@ export async function responsePair(key: string, local: string, reference: string
     expectedBody(resource, live, sourceType, local),
     measureStream(actual),
   ]);
+  const declaredSize = actual.headers.get("content-length");
+  const file = !documentPath.test(upstream.pathname) && /\/[^/]+\.[^/.]+$/.test(upstream.pathname);
+  const expectsSize = file && ![204, 304].includes(sourceStatus);
   const redirect = sourceStatus >= 300 && sourceStatus < 400;
   let locationMatches = true;
   if (redirect) {
@@ -106,10 +109,12 @@ export async function responsePair(key: string, local: string, reference: string
     ...(redirect ? { sourceLocation, localLocation: actual.headers.get("location") } : {}),
     sources: reference === "archive" ? { [storedKey]: signature(resource) } : {},
     bytes: received.size,
+    contentLength: declaredSize,
     sha256: received.digest,
     passed:
       sourceStatus === actual.status &&
       locationMatches &&
+      (declaredSize === null ? !expectsSize : declaredSize === String(expected.size)) &&
       expected.digest === received.digest &&
       expected.size === received.size &&
       expected.type === actual.headers.get("content-type"),

@@ -119,5 +119,50 @@ test("an isolated offline archive", async (t) => {
       globalThis.fetch = loopback;
     }
   });
+
+  await t.test(
+    "downloads declare full and partial byte lengths and resume the right file",
+    async () => {
+      const key = "/content/1033/example/drive.zip";
+      const bytes = Buffer.from([0, 1, 2, 255, 252, 128, 12, 14]);
+      const resource = await archive(key, Readable.from([bytes]), "application/zip");
+      const etag = '"' + resource.digest + '"';
+      const head = await request(key, { method: "HEAD" });
+      assert.equal(head.headers.get("content-length"), String(bytes.length));
+      assert.equal(head.body, null);
+      for (const [range, start, end] of [
+        ["bytes=1-3", 1, 3],
+        ["bytes=-2", 6, 7],
+        ["bytes=6-99", 6, 7],
+      ] as const) {
+        const part = await request(key, { headers: { range, "if-range": etag } });
+        assert.equal(part.status, 206);
+        assert.equal(part.headers.get("content-range"), `bytes ${start}-${end}/${bytes.length}`);
+        assert.equal(part.headers.get("content-length"), String(end - start + 1));
+        assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(start, end + 1));
+      }
+      const stale = await request(key, {
+        headers: { range: "bytes=1-3", "if-range": '"earlier"' },
+      });
+      assert.equal(stale.status, 200);
+      assert.deepEqual(Buffer.from(await stale.arrayBuffer()), bytes);
+      const invalid = await request(key, { headers: { range: "bytes=8-" } });
+      assert.equal(invalid.status, 416);
+      assert.equal(invalid.headers.get("content-range"), "bytes */8");
+      assert.equal(invalid.headers.get("content-length"), "0");
+      assert.equal((await request(key, { headers: { "if-none-match": etag } })).status, 304);
+      assert.ok((await check(key)).passed);
+      globalThis.fetch = async (input, init) => {
+        const response = await loopback(input, init);
+        response.headers.delete("content-length");
+        return response;
+      };
+      try {
+        assert.equal((await check(key)).passed, false);
+      } finally {
+        globalThis.fetch = loopback;
+      }
+    },
+  );
   assert.equal(outbound, 0);
 });

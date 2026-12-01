@@ -27,6 +27,8 @@ Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden
 
 Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
 
+Selain saa ladattavan tiedoston koon jo vastauksen otsakkeista. Esimerkiksi PDF- ja ZIP-tiedostoista voi pyytää osan tavuvälillä, jolloin keskeytyneen latauksen voi jatkaa samasta kohdasta.
+
 ## Haku
 
 Haku, tulosten sivutus, suodattimet ja täydennysehdotukset käyttävät yksinomaan tämän koneen SQLite FTS5 -indeksiä. Englannin- ja saksankielisen hakulomakkeen tyylit, kuvat ja jQuery-kirjastot toimitetaan sovelluksen mukana. Haku toimii ilman verkkoyhteyttä jo tyhjässä asennuksessa. Ensimmäiset hakutulokset ilmestyvät, kun koneelle on tallennettu hakua vastaavia dokumentteja. [Beckhoffin hakulomake](https://infosys.beckhoff.com/search/default.aspx?lg=en)

@@ -25,6 +25,7 @@ export const textResponse = (body: string, type = "text/html", status = 200) =>
     status,
     headers: {
       "content-type": type.split(";")[0] + "; charset=utf-8",
+      "content-length": String(Buffer.byteLength(body)),
       "cache-control": "no-store",
     },
   });
@@ -40,14 +41,17 @@ function storedResponse(r: Resource, request: Request) {
   let start = 0,
     end = r.size - 1,
     status = r.status;
-  const range = request.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
+  const ifRange = request.headers.get("if-range");
+  const range =
+    (!ifRange || ifRange === headers.get("etag")) &&
+    request.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
   if (range && status === 200 && (range[1] || range[2])) {
     start = range[1] ? Number(range[1]) : Math.max(0, r.size - Number(range[2]));
     end = range[1] && range[2] ? Math.min(Number(range[2]), end) : end;
     if (start > end || start >= r.size)
       return new Response(null, {
         status: 416,
-        headers: { "content-range": "bytes */" + r.size },
+        headers: { "content-range": "bytes */" + r.size, "content-length": "0" },
       });
     status = 206;
     headers.set("content-range", `bytes ${start}-${end}/${r.size}`);
@@ -57,12 +61,21 @@ function storedResponse(r: Resource, request: Request) {
   const file = fileOf(r);
   // Chrome can decode a complete JPEG on the GPU and an incrementally
   // received JPEG on the CPU. They round some RGB values differently.
-  // Preserve incremental delivery for the larger photographs on loopback.
+  // The public server delivers 16 KiB segments about 8 ms apart. Pace the
+  // first segments so loopback also triggers incremental decoding.
   const incremental = status === 200 && r.type.startsWith("image/jpeg") && r.size > 32768;
   async function* jpeg() {
-    yield* createReadStream(file, { start: 0, end: 8191 });
-    await wait(45);
-    yield* createReadStream(file, { start: 8192, end });
+    const chunkSize = 16 * 1024;
+    const prefixEnd = Math.min(end, 8 * chunkSize - 1);
+    for await (const chunk of createReadStream(file, {
+      start: 0,
+      end: prefixEnd,
+      highWaterMark: chunkSize,
+    })) {
+      await wait(8);
+      yield chunk;
+    }
+    if (prefixEnd < end) yield* createReadStream(file, { start: prefixEnd + 1, end });
   }
   const stream = incremental ? Readable.from(jpeg()) : createReadStream(file, { start, end });
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array<ArrayBuffer>>, {

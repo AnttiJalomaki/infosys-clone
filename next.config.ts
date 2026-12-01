@@ -5,6 +5,18 @@ const config: NextConfig = {
   poweredByHeader: false,
   skipTrailingSlashRedirect: true,
   serverExternalPackages: ["cheerio"],
+  async rewrites() {
+    return {
+      beforeFiles: [],
+      afterFiles: [
+        {
+          source: "/:file((?!api/|_next/|search-ui/).+\\.(?!(?:html?|aspx?|php)$)[^./]+)",
+          destination: "/api/site-file",
+        },
+      ],
+      fallback: [],
+    };
+  },
 };
 
 export default config;
