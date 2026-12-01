@@ -19,7 +19,7 @@ import {
 import { load } from "cheerio";
 import { indexArticle, indexHtml, pdfText, removeArticle } from "../src/mirror/search-index";
 import { archive, getResource, readText, requestSource, SourceError } from "../src/mirror/store";
-import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
+import { asSource, downloadMount, downloadSource, keyFor, source } from "../src/mirror/urls";
 import { indexCapturedMenus } from "../src/mirror/menu";
 import { revisitAttachmentLinks } from "./attachments";
 import { revisitPublishedNews } from "./feeds";
@@ -85,48 +85,46 @@ function setTime(key: string, value: number) {
   db().prepare("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)").run(key, String(value));
 }
 
-function sourceBackoff(error: unknown, seconds: number) {
+function sourceBackoff(error: unknown, seconds: number, clock = "crawl") {
   if (error instanceof SourceError && [429, 503].includes(error.status)) {
     transaction(() => {
       const end = Date.now() + seconds * 1000;
-      setTime("crawl-next", Math.max(settingTime("crawl-next"), end));
-      setTime("crawl-backoff", Math.max(settingTime("crawl-backoff"), end));
+      setTime(clock + "-next", Math.max(settingTime(clock + "-next"), end));
+      setTime(clock + "-backoff", Math.max(settingTime(clock + "-backoff"), end));
     });
   }
 }
-async function rules(origin = source, reserved = false) {
+async function rules(origin = source) {
+  const clock = origin === downloadSource ? "download" : "crawl";
   const url = new URL("/robots.txt", origin);
   const key = keyFor(url);
   const prior = lookup(key);
   const stale = !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > day;
-  if (stale && !reserved) {
+  if (stale) {
     const previous = prior && robotsParser(url.href, await readText(prior)).getCrawlDelay(agent);
-    await reserveRequest(Math.max(1000, (previous || 5) * 1000));
+    await reserveRequest(Math.max(1000, (previous || 5) * 1000), clock);
   }
   const started = Date.now();
   const r = await getResource(key, false, stale);
   const parser = robotsParser(url.href, r.status === 200 ? await readText(r) : "");
   const delay = Math.max(1000, (parser.getCrawlDelay(agent) || 0) * 1000);
   if (stale)
-    transaction(() => setTime("crawl-next", Math.max(started + delay, settingTime("crawl-next"))));
-  return { parser, delay, at: Date.parse(r.captured.replace(" ", "T") + "Z"), fetched: stale };
+    transaction(() =>
+      setTime(clock + "-next", Math.max(started + delay, settingTime(clock + "-next"))),
+    );
+  return { parser, delay, at: Date.parse(r.captured.replace(" ", "T") + "Z"), clock };
 }
 
-function deferNextRequest(delay: number) {
-  transaction(() => setTime("crawl-next", Math.max(Date.now() + delay, settingTime("crawl-next"))));
-}
-
-// Index refreshes and first contact with a second publication host share
-// the same request clock as document captures.
-async function reserveRequest(delay: number) {
+// A publication host has one request clock shared by its pages, sitemap and robots.txt.
+async function reserveRequest(delay: number, clock = "crawl") {
   do {
     const at = transaction(() => {
-      const next = Math.max(Date.now(), settingTime("crawl-next"));
-      setTime("crawl-next", next + delay);
+      const next = Math.max(Date.now(), settingTime(clock + "-next"));
+      setTime(clock + "-next", next + delay);
       return next;
     });
     await wait(Math.max(0, at - Date.now()));
-  } while (settingTime("crawl-backoff") > Date.now());
+  } while (settingTime(clock + "-backoff") > Date.now());
 }
 
 async function updateIndex(robots: Awaited<ReturnType<typeof rules>>) {
@@ -145,15 +143,15 @@ async function updateIndex(robots: Awaited<ReturnType<typeof rules>>) {
 
 // The timestamp and the queue lease are shared by all mirror processes.
 // A terminated job can be resumed once its short lease expires.
-function claim(delay: number, indexOnly: boolean, preferLastFile: boolean) {
+function claim(policy: Policy, indexOnly: boolean, preferLastFile: boolean) {
   return transaction(() => {
     const sql = db();
     const now = Date.now();
-    const last = settingTime("crawl-next");
-    if (last > now) return { wait: last - now };
+    const last = settingTime(policy.clock + "-next");
+    if (last > now) return { wait: Math.min(60_000, last - now) };
     const scope = indexOnly
       ? "AND (key='/sitemap.xml' OR key GLOB '/content/[0-9]*/sitemap*.xml')"
-      : "";
+      : `AND key ${policy.clock === "download" ? "" : "NOT"} GLOB '${downloadMount}/*'`;
     let next = sql
       .prepare(
         `SELECT key,attempts,priority FROM queue WHERE available<=? ${scope} ORDER BY priority, rowid LIMIT 1`,
@@ -167,7 +165,7 @@ function claim(delay: number, indexOnly: boolean, preferLastFile: boolean) {
     if (preferLastFile && !indexOnly && Number(next.priority) > 0)
       next = lastFileToCapture(now) ?? next;
     sql.prepare("UPDATE queue SET available=? WHERE key=?").run(leaseUntil, next.key);
-    setTime("crawl-next", now + delay);
+    setTime(policy.clock + "-next", now + policy.delay);
     const version = sql
       .prepare("SELECT version FROM revalidations WHERE key=?")
       .get(next.key)?.version;
@@ -183,7 +181,7 @@ function claim(delay: number, indexOnly: boolean, preferLastFile: boolean) {
 type Claimed = Extract<ReturnType<typeof claim>, { key: string }>;
 
 type Policy = Awaited<ReturnType<typeof rules>>;
-async function capture(task: Claimed, policy: Policy | Promise<Policy>) {
+async function capture(task: Claimed, policy: Policy) {
   const target = asSource(task.key);
   const { key, attempts, version } = task;
   let lease = task.leaseUntil;
@@ -195,7 +193,7 @@ async function capture(task: Claimed, policy: Policy | Promise<Policy>) {
     }
   }, crawlLeaseMs / 3);
   try {
-    if ((await policy).parser.isAllowed(target.href, agent) === false) {
+    if (policy.parser.isAllowed(target.href, agent) === false) {
       transaction(() => {
         db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
         db().prepare("DELETE FROM queue WHERE key=?").run(key);
@@ -216,7 +214,7 @@ async function capture(task: Claimed, policy: Policy | Promise<Policy>) {
         AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`,
       )
       .run(Date.now() + seconds * 1000, String(error), key, lease, version ?? null);
-    sourceBackoff(error, seconds);
+    sourceBackoff(error, seconds, policy.clock);
     console.error(String(error));
   } finally {
     clearInterval(heartbeat);
@@ -233,15 +231,14 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
   }
   let robots = await rules(),
     count = 0;
-  let downloadRules: Awaited<ReturnType<typeof rules>> | undefined;
-  async function downloadPolicy() {
-    if (!downloadRules || Date.now() - downloadRules.at > day) {
-      downloadRules = await rules(downloadSource, true);
-      if (downloadRules.fetched) await reserveRequest(Math.max(robots.delay, downloadRules.delay));
-    }
-    if (downloadRules.delay > robots.delay) deferNextRequest(downloadRules.delay);
-    return downloadRules;
-  }
+  let downloadRules: Policy | undefined;
+  let downloadRetryAt = 0,
+    loadingDownloadRules = false,
+    downloading = 0,
+    siteStarts = 0;
+  const downloadsQueued = db().prepare(
+    `SELECT 1 FROM queue WHERE key GLOB '${downloadMount}/*' LIMIT 1`,
+  );
   let nextIndexCheck = settingTime("sitemaps-checked") + day;
   let checkWhenIdle = true;
   let backfillAt = fullCrawl ? 0 : Infinity;
@@ -261,7 +258,40 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
     }
     // Reserve every third start for the ordinary queue so large manuals
     // continue to fill in while single missing files open other articles.
-    const task = claim(robots.delay, indexOnly, count % 3 !== 2);
+    let policy = robots;
+    let task = claim(robots, indexOnly, siteStarts % 3 !== 2);
+    // These are links to files published on the separate download host. Leave
+    // two transfer slots available for InfoSys even while large PDFs are in flight.
+    if (!task.key && !indexOnly && downloading < 2 && downloadsQueued.get()) {
+      if (downloadRules && Date.now() - downloadRules.at > day) downloadRules = undefined;
+      if (downloadRules) {
+        const next = claim(downloadRules, false, false);
+        if (next.key || (next.wait && (!task.wait || next.wait < task.wait))) {
+          task = next;
+          policy = downloadRules;
+        }
+      } else if (downloadRetryAt > Date.now()) {
+        task = { wait: Math.min(task.wait ?? 60_000, Math.max(100, downloadRetryAt - Date.now())) };
+      } else if (!loadingDownloadRules) {
+        // A slow or temporarily unavailable robots.txt cannot pause the other host.
+        loadingDownloadRules = true;
+        const read = rules(downloadSource)
+          .then((policy) => {
+            downloadRules = policy;
+          })
+          .catch((error) => {
+            const seconds = Math.max(60, error instanceof SourceError ? error.retryAfter : 0);
+            sourceBackoff(error, seconds, "download");
+            downloadRetryAt = Date.now() + seconds * 1000;
+            console.error("Download host robots.txt:", String(error));
+          })
+          .finally(() => {
+            loadingDownloadRules = false;
+            transfers.delete(read);
+          });
+        transfers.add(read);
+      }
+    }
     if (
       Date.now() >= backfillAt &&
       !("key" in task) &&
@@ -300,13 +330,15 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
       await wait(Math.min(30_000, Math.max(1000, nextIndexCheck - Date.now())));
       continue;
     }
-    const policy = asSource(task.key).origin === downloadSource ? downloadPolicy() : robots;
     checkWhenIdle = true;
-    const transfer = capture(task, policy).finally(() => transfers.delete(transfer));
+    const isDownload = policy.clock === "download";
+    if (isDownload) downloading++;
+    else siteStarts++;
+    const transfer = capture(task, policy).finally(() => {
+      if (isDownload) downloading--;
+      transfers.delete(transfer);
+    });
     transfers.add(transfer);
-    // Reserve the first download-host requests before claiming another start
-    // slot. The subsequent file transfer can run alongside later requests.
-    if (policy instanceof Promise) await policy.catch(() => {});
     count++;
   }
   await Promise.all(transfers);

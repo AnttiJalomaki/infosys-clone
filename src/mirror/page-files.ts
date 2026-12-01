@@ -1,5 +1,5 @@
 import { db, lookup, type Resource } from "./db";
-import { asSource, keyFor, siteUrl } from "./urls";
+import { asSource, downloadMount, keyFor, siteUrl } from "./urls";
 
 export const articlePath = /^\/content\/103[13]\/[^?#]+\.html?$/i;
 
@@ -92,7 +92,7 @@ export function lastFileToCapture(now: number) {
     .prepare(
       "SELECT q.key,q.attempts FROM page_files p JOIN missing_files m ON m.page=p.page " +
         "JOIN queue q ON q.key=m.file WHERE p.missing=1 AND p.digest<>'' AND q.available<=? " +
-        "GROUP BY q.key ORDER BY count(*) DESC,q.priority,q.rowid LIMIT 1",
+        `AND q.key NOT GLOB '${downloadMount}/*' GROUP BY q.key ORDER BY count(*) DESC,q.priority,q.rowid LIMIT 1`,
     )
     .get(now);
 }

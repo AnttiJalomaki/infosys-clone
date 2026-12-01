@@ -52,6 +52,7 @@ export function db() {
     );
     CREATE INDEX IF NOT EXISTS queue_priority ON queue(priority, available);
     CREATE INDEX IF NOT EXISTS queue_fifo ON queue(priority);
+    CREATE INDEX IF NOT EXISTS queue_downloads ON queue(priority) WHERE key GLOB '/_beckhoff-downloads/*';
     CREATE VIRTUAL TABLE IF NOT EXISTS articles USING fts5(key UNINDEXED, title, body, tokenize='unicode61 remove_diacritics 2');
     CREATE TABLE IF NOT EXISTS indexed_articles (key TEXT PRIMARY KEY, article_rowid INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
