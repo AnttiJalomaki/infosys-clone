@@ -34,8 +34,9 @@ Artikkelissa linkitetty esimerkkiprojekti tai muu liite ladataan artikkelin yhte
 
 ```sh
 bun run mirror index
-bun run mirror snapshots
+bun run mirror snapshots &
 bun run mirror crawl
+wait
 ```
 
 Komento `bun run mirror index` tarkistaa koko osoitelistan uudelleen julkiselta sivustolta. Jatkuva lataus tekee saman kerran vuorokaudessa sekä ennen tyhjän jonon sulkemista. Uusi lista tulee voimaan, kun lataaja on lukenut kaikki sen sivukartat. Ensimmäisen luetteloinnin jälkeen lisätyt ja listalta poistuneet osoitteet tarkistetaan ennen vanhan luettelon vielä lataamattomia sivuja. Kun Beckhoff muuttaa tallennetun dokumentin muokkauspäivää, lataaja tarkistaa dokumentin ja sen upotetut tiedostot uudelleen. Sivukartasta poistuneen dokumentin tila tarkistetaan sen alkuperäisestä osoitteesta. Edellinen tallenne on käytettävissä haun ajan.
