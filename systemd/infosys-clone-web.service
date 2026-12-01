@@ -1,0 +1,13 @@
+[Unit]
+Description=Local Beckhoff Information System
+ConditionPathExists=%h/code/beckhoff/infosys-clone/.next/BUILD_ID
+
+[Service]
+WorkingDirectory=%h/code/beckhoff/infosys-clone
+Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStart=%h/.bun/bin/bun run start
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

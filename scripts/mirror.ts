@@ -1,0 +1,177 @@
+import { createReadStream } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import mime from "mime";
+import robotsParser from "robots-parser";
+import { db, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
+import { captureSearch } from "../src/mirror/search-snapshots";
+import { archive, getResource, readText, SourceError } from "../src/mirror/store";
+import { asSource, keyFor, source } from "../src/mirror/urls";
+
+const seeds = [
+  "/",
+  "/index.htm",
+  "/index_en.htm",
+  "/index.php",
+  "/english.php",
+  "/sitemap.xml",
+  "/favicon.ico",
+  "/english/content/button.htm",
+  "/german/content/button.htm",
+  "/english/menu/menu.php",
+  "/german/menu/menu.php",
+  "/content/1033/html/bkinfosys_intro.htm",
+  "/content/1031/html/bkinfosys_intro.htm",
+];
+function seed() {
+  transaction(() => {
+    const enqueue = queueWriter();
+    for (const key of seeds) enqueue.run(key, 0, key);
+  });
+}
+
+async function importTree(folder: string, dir = folder) {
+  let total = 0;
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    const absolute = path.join(dir, item.name);
+    if (item.isDirectory()) {
+      total += await importTree(folder, absolute);
+      continue;
+    }
+    if (!item.isFile()) continue;
+    const relative = path
+      .relative(folder, absolute)
+      .split(path.sep)
+      .map(encodeURIComponent)
+      .join("/");
+    const key = "/" + relative;
+    const type = /\.(php|aspx?)$/i.test(key)
+      ? "text/html"
+      : mime.getType(item.name) || "application/octet-stream";
+    await archive(key, createReadStream(absolute), type);
+    total++;
+  }
+  return total;
+}
+
+const agent = "InfoSys-LocalMirror";
+async function rules() {
+  const prior = lookup("/robots.txt");
+  const stale =
+    !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > 86_400_000;
+  const r = await getResource("/robots.txt", false, stale);
+  const parser = robotsParser(source + "/robots.txt", await readText(r));
+  const delay = Math.max(1000, (parser.getCrawlDelay(agent) || 0) * 1000);
+  return { parser, delay, at: Date.now() };
+}
+
+// The timestamp and the queue lease are shared by all mirror processes.
+// A terminated job can be resumed once its short lease expires.
+function claim(delay: number, indexOnly: boolean) {
+  return transaction(() => {
+    const sql = db();
+    const now = Date.now();
+    const last = Number(
+      sql.prepare("SELECT value FROM settings WHERE key='crawl-next'").get()?.value || 0,
+    );
+    if (last > now) return { wait: last - now };
+    const scope = indexOnly
+      ? "AND (key='/sitemap.xml' OR key GLOB '/content/[0-9]*/sitemap*.xml')"
+      : "";
+    const next = sql
+      .prepare(
+        `SELECT key, attempts FROM queue WHERE available<=? ${scope} ORDER BY priority, rowid LIMIT 1`,
+      )
+      .get(now);
+    if (!next) {
+      const row = sql.prepare(`SELECT min(available) AS at FROM queue WHERE 1=1 ${scope}`).get();
+      return row?.at ? { wait: Math.min(60_000, Math.max(100, Number(row.at) - now)) } : {};
+    }
+    sql.prepare("UPDATE queue SET available=? WHERE key=?").run(now + 150_000, next.key);
+    sql.prepare("INSERT OR REPLACE INTO settings VALUES('crawl-next',?)").run(String(now + delay));
+    return { key: String(next.key), attempts: Number(next.attempts) };
+  });
+}
+
+async function crawl(indexOnly: boolean, limit: number) {
+  seed();
+  let robots = await rules(),
+    count = 0;
+  while (count < limit) {
+    if (Date.now() - robots.at > 86_400_000) robots = await rules();
+    const task = claim(robots.delay, indexOnly);
+    if ("wait" in task) {
+      await wait(task.wait);
+      continue;
+    }
+    if (!task.key) break;
+    const { key, attempts } = task;
+    if (robots.parser.isAllowed(asSource(key).href, agent) === false) {
+      db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      continue;
+    }
+    try {
+      const r = await getResource(key);
+      db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      console.log(r.status, r.size, key);
+    } catch (error) {
+      const seconds = Math.max(
+        Math.min(86400, 30 * 2 ** Math.min(attempts, 12)),
+        error instanceof SourceError ? error.retryAfter : 0,
+      );
+      db()
+        .prepare("UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=?")
+        .run(Date.now() + seconds * 1000, String(error), key);
+      if (error instanceof SourceError && [429, 503].includes(error.status)) {
+        db()
+          .prepare("UPDATE settings SET value=max(CAST(value AS INTEGER),?) WHERE key='crawl-next'")
+          .run(Date.now() + seconds * 1000);
+      }
+      console.error(String(error));
+    }
+    count++;
+  }
+}
+
+const [command, arg, ...rest] = process.argv.slice(2);
+switch (command) {
+  case "status":
+    console.log(JSON.stringify(statistics(), null, 2));
+    break;
+  case "index":
+  case "crawl": {
+    if (arg && (arg !== "--limit" || !/^\d+$/.test(rest[0] || "")))
+      throw new Error("Expected --limit <count>");
+    await crawl(command === "index", arg ? Number(rest[0]) : Infinity);
+    console.log(JSON.stringify(statistics(), null, 2));
+    break;
+  }
+  case "import": {
+    if (!arg || !(await stat(arg)).isDirectory())
+      throw new Error("Expected the web root of an extracted InfoSys export");
+    console.log("Imported", await importTree(path.resolve(arg)), "files");
+    seed();
+    console.log(JSON.stringify(statistics(), null, 2));
+    break;
+  }
+  case "search": {
+    if (!arg || !rest[0]) throw new Error("Expected en|de and a quoted public search term");
+    const result = await captureSearch(arg, rest[0], rest.slice(1));
+    console.log("Archived the public search response", result.panel.length, "characters");
+    break;
+  }
+  case "get": {
+    for (const value of [arg, ...rest]) {
+      const url = asSource(value);
+      const r = await getResource(keyFor(url));
+      console.log(r.status, r.digest, r.key);
+    }
+    break;
+  }
+  default:
+    console.error(
+      "bun run mirror index | crawl [--limit N] | status | import DIRECTORY | get /path ...",
+    );
+    process.exitCode = 2;
+}

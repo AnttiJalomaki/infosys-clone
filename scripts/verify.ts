@@ -1,0 +1,335 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium, type Frame, type Page } from "playwright-core";
+import { compare, screenshot } from "./pixels";
+import { DatabaseSync } from "node:sqlite";
+import { db, lookup, statistics } from "../src/mirror/db";
+import { originalResponses, signature } from "./reference";
+import { source, siteUrl } from "../src/mirror/urls";
+
+const args = process.argv.slice(2);
+const has = (flag: string) => args.includes(flag);
+const value = (flag: string, fallback: string) =>
+  args.find((v) => v.startsWith(flag + "="))?.slice(flag.length + 1) || fallback;
+const local = new URL(value("--local", "http://127.0.0.1:3080")).origin;
+const [width, height] = value("--viewport", "1366x900").split("x").map(Number);
+if (![width, height].every((x) => Number.isInteger(x) && x >= 100 && x <= 8192))
+  throw new Error("Invalid viewport");
+const all = has("--all"),
+  warm = has("--warm"),
+  save = has("--save");
+const reference = value("--reference", all ? "archive" : "live");
+if (!["archive", "live"].includes(reference))
+  throw new Error("Expected --reference=archive or --reference=live");
+const renderer = value("--renderer", "rgb");
+if (!["rgb", "native"].includes(renderer))
+  throw new Error("Expected --renderer=rgb or --renderer=native");
+const directory = path.resolve(value("--out", "reports/visual"));
+await mkdir(directory, { recursive: true });
+
+const explicit = args.filter((v) => !v.startsWith("--"));
+const samples = [
+  "/",
+  "/index.htm",
+  "/content/1033/tcinfosys3/index.html",
+  "/content/1031/ipcinfosys/index.html",
+];
+// Avoid materializing or probing missing pages merely to report coverage.
+const inventory = statistics();
+const paths = all
+  ? [
+      ...new Set([
+        "/",
+        "/index.htm",
+        "/index_en.htm",
+        ...db()
+          .prepare(
+            `SELECT key FROM resources WHERE
+  (key IN (SELECT key FROM sitemap) AND status BETWEEN 200 AND 399)
+  OR (key LIKE '/content/%' AND type LIKE '%html%' AND status=200) ORDER BY key`,
+          )
+          .all()
+          .map((row) => String(row.key)),
+      ]),
+    ]
+  : explicit.length
+    ? explicit
+    : samples;
+for (const key of paths)
+  if (!key.startsWith("/") || !siteUrl(key)) throw new Error("Expected an InfoSys path: " + key);
+if (all && !inventory.sitemapPages)
+  throw new Error("Import the source sitemaps first: bun run mirror index");
+const awaitingCapture = all
+  ? inventory.sitemapPages - inventory.storedPages - inventory.sourceRedirects
+  : 0;
+
+const browser = await chromium.launch({
+  channel: "chrome",
+  args: renderer === "rgb" ? ["--disable-yuv-image-decoding"] : [],
+  headless: has("--headless") || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY),
+  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+});
+const profile = {
+  viewport: { width, height },
+  locale: "en-US",
+  timezoneId: "Europe/Helsinki",
+  deviceScaleFactor: 1,
+  serviceWorkers: "block" as const,
+};
+const originContext = await browser.newContext(profile);
+const raw = originalResponses(originContext, reference);
+await raw.setup();
+const cloneContext = await browser.newContext(profile);
+const warmContext = warm ? await browser.newContext(profile) : undefined;
+await cloneContext.route("**/*", async (route) => {
+  const request = route.request();
+  if (new URL(request.url()).origin !== local) return route.abort("internetdisconnected");
+  const headers = { ...request.headers(), "x-infosys-offline": "1" };
+  if (reference === "archive" && request.resourceType() === "image") {
+    const response = await route.fetch({ headers, maxRedirects: 0 });
+    try {
+      return await route.fulfill({ response });
+    } finally {
+      await response.dispose();
+    }
+  }
+  return route.continue({ headers });
+});
+
+async function ready(page: Page, address: string) {
+  if (reference === "live" && renderer === "rgb") {
+    const session = await page.context().newCDPSession(page);
+    await session.send("Network.enable");
+    await session.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 20,
+      downloadThroughput: 2_000_000,
+      uploadThroughput: 2_000_000,
+    });
+  }
+  try {
+    await page.goto(address, { waitUntil: "commit", timeout: 45_000 });
+  } catch (e) {
+    if (!String(e).includes("ERR_ABORTED")) throw e;
+  }
+  await page.waitForLoadState("networkidle", { timeout: 45_000 });
+  await Promise.all(
+    page.frames().map((f) => f.evaluate(() => document.fonts.ready.then(() => undefined))),
+  );
+}
+function content(page: Page) {
+  return page.frames().find((frame) => frame.name() === "main") || page.mainFrame();
+}
+async function dimensions(frame: Frame) {
+  return frame.evaluate(() => {
+    const doc = document.scrollingElement || document.documentElement;
+    return {
+      width: doc.scrollWidth,
+      height: doc.scrollHeight,
+      viewW: innerWidth,
+      viewH: innerHeight,
+    };
+  });
+}
+async function position(frame: Frame, x: number, y: number) {
+  await frame.evaluate(
+    async ([left, top]) => {
+      scrollTo({ left, top, behavior: "instant" });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    },
+    [x, y],
+  );
+}
+function offsets(total: number, visible: number) {
+  if (visible < 1) throw new Error("The document frame has no visible area");
+  const values = [0];
+  for (let offset = visible; offset < total; offset += visible)
+    values.push(Math.min(offset, total - visible));
+  return values;
+}
+function watch(page: Page, origin: string) {
+  const errors = new Set<string>();
+  page.on("response", (r) => {
+    if (r.url().startsWith(origin + "/") && r.status() >= 400)
+      errors.add(r.status() + " " + r.url().slice(origin.length));
+  });
+  page.on("requestfailed", (r) => {
+    const cause = r.failure()?.errorText || "unknown";
+    if (cause !== "net::ERR_ABORTED") errors.add(cause + " " + r.url().replace(origin, ""));
+  });
+  return errors;
+}
+async function pagePair(key: string) {
+  if (warmContext) {
+    const preload = await warmContext.newPage();
+    try {
+      await ready(preload, local + key);
+    } finally {
+      await preload.close();
+    }
+  }
+  const ref = await originContext.newPage(),
+    test = await cloneContext.newPage();
+  const originalErrors = watch(ref, source),
+    localErrors = watch(test, local);
+  try {
+    await Promise.all([ready(ref, source + key), ready(test, local + key)]);
+    const a = content(ref),
+      b = content(test);
+    const [da, dbox, ta, tb] = await Promise.all([
+      dimensions(a),
+      dimensions(b),
+      a.title(),
+      b.title(),
+    ]);
+    const expected = new URL(a.url()),
+      actual = new URL(b.url());
+    if (
+      actual.origin !== local ||
+      expected.origin !== source ||
+      expected.pathname !== actual.pathname ||
+      !ta.trim() ||
+      ta !== tb ||
+      ref.frames().length !== test.frames().length
+    )
+      throw new Error(
+        "Frame or document mismatch: " + [expected.pathname, ta, actual.pathname, tb].join(" | "),
+      );
+    const geometry = JSON.stringify(da) === JSON.stringify(dbox);
+    let differing = 0,
+      tiles = 0;
+    const label =
+      key === "/"
+        ? "home"
+        : path.basename(key.split("?")[0]) +
+          "-" +
+          createHash("sha256").update(key).digest("hex").slice(0, 12);
+    for (const y of offsets(da.height, da.viewH))
+      for (const x of offsets(da.width, da.viewW)) {
+        await Promise.all([position(a, x, y), position(b, x, y)]);
+        const left = await screenshot(ref);
+        const right = await screenshot(test);
+        const { pixels, diff } = compare(left, right);
+        differing += pixels;
+        tiles++;
+        if (pixels || save) {
+          const name = path.join(directory, label + "-" + width + "x" + height + "-" + x + "-" + y);
+          await Promise.all([
+            writeFile(name + "-source.png", left),
+            writeFile(name + "-local.png", right),
+            ...(diff ? [writeFile(name + "-diff.png", diff)] : []),
+          ]);
+        }
+      }
+    const trace = raw.trace(ref);
+    const waitingFor = [...trace].filter(([, v]) => !v).map(([k]) => k);
+    if (waitingFor.length) return { key, passed: false, waitingFor };
+    const missing = [...localErrors].filter((e) => !originalErrors.has(e));
+    const failedDocument = [...originalErrors].some(
+      (e) => e.startsWith("503 ") || e.endsWith(" " + expected.pathname),
+    );
+    return {
+      key,
+      title: ta,
+      geometry,
+      tiles,
+      sources: Object.fromEntries(trace),
+      differingPixels: differing,
+      originalErrors: [...originalErrors],
+      missing,
+      passed: geometry && !differing && !missing.length && !failedDocument,
+    };
+  } catch (error) {
+    const waitingFor = [...raw.trace(ref)].filter(([, v]) => !v).map(([k]) => k);
+    if (waitingFor.length) return { key, passed: false, waitingFor };
+    throw error;
+  } finally {
+    await raw.flush();
+    await Promise.all([ref.close(), test.close()]);
+  }
+}
+
+const code = createHash("sha256");
+for (const dir of ["src/mirror", "scripts"])
+  for (const name of (await readdir(dir)).sort()) {
+    if (name.endsWith(".ts")) code.update(await readFile(path.join(dir, name)));
+  }
+const fingerprint = code
+  .update(await readFile("bun.lock"))
+  .update(browser.version())
+  .update(reference)
+  .update(renderer)
+  .update(local)
+  .digest("hex")
+  .slice(0, 16);
+const suite = width + "x" + height + "-" + fingerprint;
+const log = path.join(directory, "checks-" + suite + ".jsonl");
+const audit = new DatabaseSync(path.join(directory, "audit.sqlite"));
+audit.exec(
+  "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000; CREATE TABLE IF NOT EXISTS checks(suite TEXT,key TEXT,passed INTEGER,sources TEXT,checked_at TEXT, PRIMARY KEY(suite,key))",
+);
+const prior = audit.prepare("SELECT passed,sources FROM checks WHERE suite=? AND key=?");
+const record = audit.prepare("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)");
+const resumed = has("--resume");
+let pass = 0,
+  fail = 0,
+  skipped = 0,
+  waiting = 0;
+try {
+  for (const key of paths) {
+    const row = resumed && prior.get(suite, key);
+    if (row && row.passed) {
+      const refs = JSON.parse(String(row.sources)) as Record<string, string>;
+      if (
+        Object.entries(refs).every(([k, sig]) => {
+          const r = lookup(k);
+          return r && signature(r) === sig;
+        })
+      ) {
+        skipped++;
+        continue;
+      }
+    }
+    let item;
+    try {
+      item = await pagePair(key);
+    } catch (error) {
+      item = { key, passed: false, error: String(error) };
+    }
+    const { sources, ...publicItem } = item;
+    const timestamp = new Date().toISOString();
+    record.run(suite, key, Number(item.passed), JSON.stringify(sources || {}), timestamp);
+    await writeFile(log, JSON.stringify({ checkedAt: timestamp, ...publicItem }) + "\n", {
+      flag: "a",
+    });
+    console.log(JSON.stringify(publicItem));
+    if (item.passed) pass++;
+    else if (item.waitingFor) waiting++;
+    else fail++;
+    if (all && reference === "live") await wait(5000);
+  }
+} finally {
+  await browser.close();
+  audit.close();
+}
+const pending = awaitingCapture + waiting;
+const summary = {
+  reference,
+  renderer,
+  browser: browser.version(),
+  viewport: profile.viewport,
+  requested: paths.length + awaitingCapture,
+  passed: pass,
+  failed: fail,
+  previouslyPassed: skipped,
+  pending,
+  log,
+};
+console.log(JSON.stringify(summary, null, 2));
+await writeFile(path.join(directory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+if (fail) process.exitCode = 1;
+else if (pending) process.exitCode = 2;

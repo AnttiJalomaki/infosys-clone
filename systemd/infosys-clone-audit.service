@@ -1,0 +1,11 @@
+[Unit]
+Description=Compare archived InfoSys pages in Chrome
+After=infosys-clone-web.service
+Requires=infosys-clone-web.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/beckhoff/infosys-clone
+ExecStart=%h/.bun/bin/bun run verify --all --resume --headless --reference=archive --out=reports/corpus
+SuccessExitStatus=2
+Nice=10

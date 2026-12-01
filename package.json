@@ -1,0 +1,33 @@
+{
+  "name": "infosys-clone",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3080",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3080",
+    "mirror": "bun scripts/mirror.ts",
+    "verify": "bun scripts/verify.ts",
+    "typecheck": "tsc --noEmit",
+    "verify:flows": "bun scripts/interactions.ts"
+  },
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "mime": "4.1.2",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "robots-parser": "3.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/pngjs": "6.0.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "playwright-core": "1.65.1",
+    "pngjs": "7.0.0",
+    "typescript": "6.0.3"
+  }
+}

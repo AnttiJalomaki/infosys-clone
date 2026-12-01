@@ -1,1 +1,70 @@
-# infosys-clone
+# InfoSys paikallisesti
+
+Beckhoff Information System toimii paikallisessa Next.js-palvelimessa. Selain käyttää alkuperäistä kehysrakennetta, valikkopuuta, tyylitiedostoja, artikkeleita ja kuvia. Englannin- ja saksankieliset sivut säilyttävät alkuperäiset URL-polut. Esimerkiksi `/content/1033/tcinfosys3/index.html` avaa TwinCAT 3:n englanninkielisen etusivun.
+
+## Käynnistys
+
+Tarvitset Bunin ja Node.js 24:n. Chromea käytetään kuvavertailussa.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run start
+```
+
+Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy komennolla `bun run dev` samaan porttiin.
+
+## Sivujen tallennus
+
+Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Se lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
+
+```sh
+bun run mirror index
+bun run mirror crawl
+```
+
+Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Viiden sekunnin hakuvälillä pelkkien artikkelien lataaminen kestää vähintään noin 18 vuorokautta. Valikot, kuvat ja liitteet kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
+
+Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
+
+## Haku
+
+Paikallinen haku käyttää tallennettujen artikkelien SQLite FTS5 -indeksiä. Sen kattavuus kasvaa latauksen mukana. Beckhoffin oman hakuindeksin tulokset ja järjestyksen voi tallentaa tietylle hakusanalle. Esimerkiksi seuraavat komennot tallentavat englanninkielisen haun kaksi tulossivua ja saksankielisen haun ensimmäisen sivun.
+
+```sh
+bun run mirror search en TwinCAT 'pageLinks$ctl01$ctl00'
+bun run mirror search de EtherCAT
+```
+
+Tallennetut tulokset toimivat myös offline-tilassa. Jos haluat välittää uudet hakusanat ja tulossivun valinnat Beckhoffin julkiseen hakuun ja tallentaa vastaukset, käynnistä palvelin asetuksella `INFOSYS_LIVE_SEARCH=1`. Oletusasetuksella uusi haku tehdään koneen omasta indeksistä.
+
+## Pikselivertailu
+
+Tarkistin avaa alkuperäisen osoitteen ja paikallisen osoitteen saman Chrome-version erillisissä istunnoissa, vierittää artikkelin läpi ja vertaa kaikkien kuvapisteiden RGBA-arvoja. Paikallisen näkymän ulkopuoliset verkkopyynnöt estetään vertailun ajaksi. Puuttuva kuva, eri kokoinen artikkeli tai yksikin poikkeava pikseli näkyy tuloksessa.
+
+```sh
+bun run verify --warm --save / /index.htm /content/1033/tcinfosys3/index.html
+bun run verify --viewport=390x844 --save /
+bun run verify --all --resume --headless --reference=archive --out=reports/corpus
+```
+
+`--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Kuvien RGB-dekoodaus vakioidaan molemmille näkymille, sillä Chrome voi pyöristää JPEG-värit eri tavalla verkkosiirron ajoituksen mukaan. `--renderer=native` käyttää Chromen oletusdekoodausta. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
+
+Kokoelman tarkistus toistaa Beckhoffin alkuperäiset HTTP-vastaukset Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se lisää puuttuvat lähdevastaukset latausjonoon. Raportin `passed`, `failed` ja `pending` erottavat vahvistetun tuloksen keskeneräisestä. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
+
+## Tämän työaseman palvelut
+
+Tässä hakemistorakenteessa käyttäjäkohtaiset systemd-palvelut pitävät sivuston ja lataajan käynnissä. Ajastin käynnistää kokoelman vertailun 15 minuutin välein käyttäjän systemd-istunnossa. Tilanteen näkee seuraavilla komennoilla.
+
+```sh
+systemctl --user status infosys-clone-web infosys-clone-crawl infosys-clone-audit.timer
+journalctl --user -u infosys-clone-crawl -f
+cat reports/corpus/summary.json
+```
+
+Toisessa samanrakenteisessa työpuussa palvelut voi ottaa käyttöön näin.
+
+```sh
+systemctl --user link "$PWD/systemd/infosys-clone-audit.service"
+systemctl --user enable --now "$PWD/systemd/infosys-clone-web.service" "$PWD/systemd/infosys-clone-crawl.service" "$PWD/systemd/infosys-clone-audit.timer"
+```
