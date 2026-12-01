@@ -18,6 +18,7 @@ import { load } from "cheerio";
 import { indexArticle, indexHtml, pdfText, removeArticle } from "../src/mirror/search-index";
 import { archive, getResource, readText, requestSource, SourceError } from "../src/mirror/store";
 import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
+import { indexCapturedMenus } from "../src/mirror/menu";
 import { revisitAttachmentLinks } from "./attachments";
 import { refreshSitemaps } from "./sitemaps";
 
@@ -165,7 +166,10 @@ function claim(delay: number, indexOnly: boolean) {
 async function crawl(indexOnly: boolean, limit: number, watch = false) {
   seed();
   const fullCrawl = !indexOnly && limit === Infinity;
-  if (fullCrawl) await revisitAttachmentLinks();
+  if (fullCrawl) {
+    await indexCapturedMenus(readText);
+    await revisitAttachmentLinks();
+  }
   let robots = await rules(),
     count = 0;
   let downloadRules: Awaited<ReturnType<typeof rules>> | undefined;

@@ -19,10 +19,18 @@ import {
 } from "./db";
 import { indexArticle, pdfText, removeArticle } from "./search-index";
 import { discover } from "./discover";
-import { asSource, documentPath, keyFor, searchPage, siteUrl } from "./urls";
+import { indexMenu } from "./menu";
+import {
+  anonymousSearchReference,
+  asSource,
+  documentPath,
+  keyFor,
+  searchPage,
+  siteUrl,
+} from "./urls";
 
 export const isText = (type: string) => /(?:^text\/|javascript|json|xml|svg\+xml)/i.test(type);
-export function decode(bytes: Buffer, type: string) {
+export function decode(bytes: Buffer, type: string, keepBom = false) {
   const hint =
     type.match(/charset\s*=\s*["']?([\w-]+)/i)?.[1] ||
     bytes
@@ -30,14 +38,14 @@ export function decode(bytes: Buffer, type: string) {
       .toString("latin1")
       .match(/(?:charset|encoding)=["']?([\w-]+)/i)?.[1];
   try {
-    return new TextDecoder(hint || "utf-8").decode(bytes);
+    return new TextDecoder(hint || "utf-8", { ignoreBOM: keepBom }).decode(bytes);
   } catch {
     return bytes.toString("utf8");
   }
 }
 
-export function readText(r: Resource) {
-  return readFile(fileOf(r)).then((bytes) => decode(bytes, r.type));
+export function readText(r: Resource, keepBom = false) {
+  return readFile(fileOf(r)).then((bytes) => decode(bytes, r.type, keepBom));
 }
 
 export async function storeBlob(stream: Readable, inspect?: (file: string) => Promise<void>) {
@@ -111,6 +119,7 @@ export async function archive(
       if (current) return current;
     }
     recordResource({ key, status, type, location, ...blob });
+    indexMenu(key, status === 200 && /html/i.test(type) ? text : undefined);
     if (text !== undefined) discover(key, type, text, status, { version });
     if (pdf) indexArticle(key, pdf.title, pdf.body);
     else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))
@@ -167,6 +176,8 @@ export async function requestSource(key: string) {
   if (url.pathname.toLowerCase() === "/search/solrproxy.aspx")
     throw new Error("Suggestions are served exclusively by the local search index");
   const target = url.pathname.toLowerCase() === searchPage ? asSource(keyFor(url)) : url;
+  if (!anonymousSearchReference(target))
+    throw new Error("Search requests are served by the local index");
   const response = await fetch(target, {
     redirect: "manual",
     cache: "no-store",

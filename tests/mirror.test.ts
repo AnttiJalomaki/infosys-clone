@@ -47,6 +47,12 @@ test("an isolated offline archive", async (t) => {
       assert.equal($('input[name="q"]').attr("value"), "LocalOnly");
     }
     assert.equal((await request("/search-ui/absent-image.gif")).status, 404);
+    const legacy = "/search/old-results.aspx?q=LocalOnly";
+    assert.equal((await request(legacy)).status, 503);
+    const { requestSource } = await import("../src/mirror/store");
+    await assert.rejects(requestSource(legacy), /local index/);
+    await archive("/search/WebResource.axd?d=published", Readable.from(["cached"]), "text/plain");
+    assert.equal(await (await request("/search/WebResource.axd?d=published")).text(), "cached");
     const key = "/content/1033/example/one.html";
     const translation = "/content/1031/example/one.html";
     db().prepare("INSERT INTO sitemap(key) VALUES(?)").run(translation);
@@ -86,6 +92,96 @@ test("an isolated offline archive", async (t) => {
     assert.ok(queued.get("/gone.jpg"));
     assert.ok(queued.get("/english.php?content=..%2Fcontent%2F1033%2Fexample%2Fone.html&id="));
   });
+
+  await t.test(
+    "a captured article menu serves the same folder offline by its exact node ID",
+    async () => {
+      const node = "9007199254740993123";
+      const scroll = '<script type="text/javascript">anchorRefresh(\'a' + node + "');</script>";
+      const style = 'style="color:#ef0000;font-weight:bold;"';
+      const menuPath = "/english/menu/menu.php";
+      const article = "/content/1033/example/examples.html";
+      const base =
+        '<html><body><a name="a' +
+        node +
+        '"></a><a ' +
+        style +
+        ' id="e' +
+        node +
+        '">Examples</a></body></html>';
+      const selected = base.replace("</body>", scroll + "</body>");
+      const sourceKey =
+        menuPath + "?" + new URLSearchParams({ ancRel: "1", content: "../.." + article, id: "" });
+      const capture = (key: string, text: string, status = 200) =>
+        archive(key, Readable.from([text]), "text/html", status);
+      await capture(article, "<title>Examples</title>");
+      await capture(sourceKey, selected);
+      const deSource = sourceKey.replace("english", "german").replace("1033", "1031");
+      await capture(deSource, selected.replace("Examples", "Beispiele"));
+      // An older installation already has the source bytes but no index rows.
+      db().exec("DELETE FROM menu_sources; DELETE FROM settings WHERE key='menu-sources-v1'");
+      const offline = { headers: { "x-infosys-offline": "1" } };
+      const canonical = menuPath + "?id=" + node;
+      for (const [flags, expected] of [
+        ["", base],
+        ["&ancRel=1", selected],
+        ["&noHl=1", base.replace(style, "")],
+        ["&noHl=1&ancRel=1", selected.replace(style, "")],
+      ]) {
+        const response = await request(canonical + flags, offline);
+        assert.equal(response.status, 200);
+        assert.equal(await response.text(), expected);
+      }
+      assert.equal(
+        await (await request(canonical.replace("english", "german"), offline)).text(),
+        base.replace("Examples", "Beispiele"),
+      );
+      const asClicked = menuPath + "?ancRel=1&id=" + node + "&noHl=1";
+      assert.equal(await (await request(asClicked)).text(), selected.replace(style, ""));
+      assert.equal(lookup(asClicked), undefined);
+      assert.ok(db().prepare("SELECT 1 FROM queue WHERE key=?").get(asClicked));
+      const template =
+        '<frameset><frame name="frame_left" src="/english/menu/menu.php"><frame name="main" src="/intro"></frameset>';
+      await archive(
+        "/english.php",
+        Readable.from(["\uFEFF" + template]),
+        "text/html; charset=UTF-8",
+      );
+      const wrapper = "/english.php?" + new URLSearchParams({ content: ".." + article, id: node });
+      const wrapperResponse = await request(wrapper);
+      const expectedWrapper = template
+        .replace('menu.php"', "menu.php?content=.." + article + "&id=" + node + '"')
+        .replace("/intro", ".." + article);
+      assert.equal(wrapperResponse.headers.get("content-type"), "text/html; charset=UTF-8");
+      assert.deepEqual(
+        Buffer.from(await wrapperResponse.arrayBuffer()),
+        Buffer.from("\uFEFF" + expectedWrapper),
+      );
+      const script = "/includes/example-bom.js";
+      await archive(
+        script,
+        Readable.from(["\uFEFFconst root='https://infosys.beckhoff.com/';"]),
+        "application/javascript",
+      );
+      const localized = await request(script, offline);
+      assert.deepEqual(
+        Buffer.from(await localized.arrayBuffer()),
+        Buffer.from("\uFEFFconst root='" + local + "/';"),
+      );
+      // Losing the selected source must not borrow a same-numbered node in another language.
+      await capture(sourceKey, "<title>Gone</title>", 410);
+      assert.equal((await request(canonical, offline)).status, 503);
+      await capture(sourceKey, selected);
+      // Exact publisher responses win, including a real error for a particular variant.
+      await capture(canonical, base.replace("Examples", "Published folder"));
+      assert.equal(
+        await (await request(asClicked, offline)).text(),
+        selected.replace(style, "").replace("Examples", "Published folder"),
+      );
+      await capture(asClicked, "<title>Removed</title>", 404);
+      assert.equal((await request(asClicked, offline)).status, 404);
+    },
+  );
 
   await t.test("redirects preserve their status, destination, fragment and body", async () => {
     const key = "/redirect.html";

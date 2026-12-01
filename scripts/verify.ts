@@ -9,12 +9,12 @@ import { db, lookup, queueWriter, transaction } from "../src/mirror/db";
 import { rendersAsPage, responsePair } from "./responses";
 import { originalResponses, signature } from "./reference";
 import {
+  anonymousSearchReference,
   asSource,
   attachment,
   keyFor,
   localPath,
   menuPath,
-  searchPage,
   source,
   siteUrl,
 } from "../src/mirror/urls";
@@ -74,12 +74,7 @@ const paths = inventory?.paths ?? (explicit.length ? explicit : samples);
 for (const key of paths) {
   const url = siteUrl(key);
   if (!key.startsWith("/") || !url) throw new Error("Expected an InfoSys path: " + key);
-  if (
-    reference === "live" &&
-    (url.pathname.toLowerCase() === "/search/solrproxy.aspx" ||
-      (url.pathname.toLowerCase() === searchPage &&
-        [...url.searchParams.keys()].some((k) => k !== "lg" && k !== "id")))
-  )
+  if (reference === "live" && !anonymousSearchReference(url))
     throw new Error("Use verify:flows to test search terms against the local index");
 }
 const awaitingCapture = inventory
@@ -358,7 +353,6 @@ async function pagePair(key: string) {
     if (waitingFor.length) return { key, passed: false, waitingFor };
     throw error;
   } finally {
-    await raw.flush();
     await Promise.all([ref.close(), test.close()]);
   }
 }

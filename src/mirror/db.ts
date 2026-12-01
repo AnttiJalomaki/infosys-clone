@@ -24,6 +24,8 @@ export function db() {
       WHERE key NOT GLOB '*.htm' AND key NOT GLOB '*.html';
     CREATE TABLE IF NOT EXISTS revalidations (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS menu_sources (source_key TEXT PRIMARY KEY, node_key TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS menu_sources_by_node ON menu_sources(node_key);
     CREATE TABLE IF NOT EXISTS queue (
       key TEXT PRIMARY KEY, priority INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
       available INTEGER NOT NULL DEFAULT 0, error TEXT

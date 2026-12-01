@@ -4,6 +4,18 @@ export const downloadMount = "/_beckhoff-downloads";
 export const menuPath = /^\/(english|german)\/menu\/menu\.php$/i;
 export const wrapperPath = /^\/(english|index)\.php$/i;
 export const searchPage = "/search/default.aspx";
+export function anonymousSearchReference(url: URL) {
+  const pathname = url.pathname.toLowerCase();
+  if (!pathname.startsWith("/search/")) return true;
+  if (pathname === searchPage)
+    return [...url.searchParams].every(([name, value]) =>
+      name === "lg" ? ["", "en", "de"].includes(value) : name === "id" && /^\d*$/.test(value),
+    );
+  if (/^\/search\/(?:scriptresource|webresource)\.axd$/.test(pathname))
+    return [...url.searchParams.keys()].every((name) => name === "d" || name === "t");
+  return /\.(?:css|js|gif|ico|jpe?g|png|svg|woff2?|ttf|eot)$/.test(pathname) && !url.search;
+}
+
 export const documentPath = /(?:\/|\.html?|\.php|\.aspx?)$/i;
 const downloadTypes = /\.(?:zip|t[spn]zip|pdf|exe|xlsx?|mp4)$/i;
 

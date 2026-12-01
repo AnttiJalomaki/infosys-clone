@@ -18,6 +18,8 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
+Artikkelin ja kansiokuvakkeen osoitteet voivat avata saman valikkopuun. Paikallinen palvelin löytää tallennetusta puusta Beckhoffin merkitsemän solmun ja säilyttää kansion korostuksen ja vierityskohdan. Näin tallennetun kansion voi avata myös ilman verkkoyhteyttä. Verkkokäytössä lataaja tarkistaa erikseen myös selaimessa avatun osoitteen alkuperäisen vastauksen.
+
 Artikkelissa linkitetty esimerkkiprojekti tai muu liite ladataan artikkelin yhteydessä. Kun linkin ja sivukartan kirjoitusasu eroavat esimerkiksi hakemiston alkukirjaimen osalta, lataaja tarkistaa kummankin osoitteen erikseen. Myös ohjeista suoraan linkitetyt Beckhoffin latauspalvelimen tiedostot avautuvat paikallisesti. Niiden osoitteet alkavat paikallisella palvelimella polulla `/_beckhoff-downloads/download/`. Esimerkiksi EL40xx-ohjeeseen linkitetyn PDF:n voi avata ilman verkkoyhteyttä, kun sen lataus on valmis. [EL40xx-ohje](https://infosys.beckhoff.com/content/1033/el40xx/1246762123.html)
 
 ```sh
@@ -41,6 +43,8 @@ Haku, tulosten sivutus, suodattimet ja täydennysehdotukset käyttävät yksinom
 
 Indeksi kattaa tallennetut HTML-sivut ja PDF-tiedostot. Popplerin `pdftotext` mahdollistaa myös PDF-tiedostojen tekstisisällön haun. Indeksin voi muodostaa uudelleen olemassa olevista tiedostoista komennolla `bun run mirror reindex`.
 
+Myös vanhojen hakuosoitteiden pyynnöt käsitellään tällä koneella. Tallentamattomasta hakuosoitteesta palvelin palauttaa paikallisen 503-vastauksen.
+
 ## Pikselivertailu
 
 Tarkistin avaa alkuperäisen osoitteen ja paikallisen osoitteen saman Chrome-version erillisissä istunnoissa, vierittää artikkelin läpi ja vertaa kaikkien kuvapisteiden RGBA-arvoja. Paikallisen näkymän ulkopuoliset verkkopyynnöt estetään vertailun ajaksi. Puuttuva kuva, eri kokoinen artikkeli tai yksikin poikkeava pikseli näkyy tuloksessa.
@@ -55,6 +59,8 @@ bun run verify --all --resume --headless --reference=archive --out=reports/corpu
 `--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Tarkistin käyttää molemmissa näkymissä samaa JPEG-dekoodausta ja harmaasävyistä tekstinpehmennystä. Se piirtää kuva-alueet kokonaisina suorittimella. Chromen tavallisella piirrolla saman Beckhoffin SVG-piirustuksen kaksi ruutukaappausta voivat erota toisistaan muutaman värisävyn osalta. `--renderer=native` käyttää Chromen tavallista piirtoa. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
 
 `verify:flows` vertaa kansion avaamista, artikkelin valintaa ja kielenvaihtoa julkiseen sivustoon. Hakusanalla TwinCAT se tarkistaa paikallisen tulosmäärän, sivutuksen ja artikkeliin siirtymisen ilman verkkoyhteyttä.
+
+Julkiseen sivustoon vertaava Chrome lisää löytämänsä uudet osoitteet latausjonoon. Lataaja tallentaa lähdevastauksen tavut alkuperäisessä merkistössä. Hakulomakkeen vertailu tallentaa tyhjän lomakkeen ja sen vaihtuvat ASP.NET-tiedostot samasta sivulatauksesta.
 
 Kokoelman tarkistus toistaa Beckhoffin alkuperäiset sivut Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se tarkistaa myös dokumenttipyynnön HTTP-tilan. Beckhoffin 404- ja 410-sivuista tarkistetaan sekä virhekoodi että ulkoasu. Liitelinkeistä tarkistetaan paikallinen kohdeosoite, kohdeikkuna ja mahdollinen latausnimi. Sivu odottaa tarkistuksessa, kunnes sen linkittämät liitteet on tallennettu. Kuvista, tyyleistä, skripteistä ja muista tiedostoista verrataan mediatyyppiä, pituutta ja SHA-256-tiivistettä. Tekstitiedostossa sallittu muunnos on sivuston omien linkkien ohjaus paikalliseen osoitteeseen. Uudelleenohjauksista verrataan lisäksi kohdeosoitetta.
 

@@ -57,7 +57,7 @@ async function expectedBody(
 ) {
   if (isText(type) && !resource.key.startsWith(downloadMount + "/")) {
     const bytes = live ? Buffer.from(await live.arrayBuffer()) : await readFile(fileOf(resource));
-    const original = decode(bytes, type);
+    const original = decode(bytes, type, true);
     const rewritten = localize(original, type, local);
     if (original !== rewritten)
       return {

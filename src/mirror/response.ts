@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { setTimeout as wait } from "node:timers/promises";
-import { fileOf, lookup, type Resource } from "./db";
+import { fileOf, lookup, queueWriter, type Resource } from "./db";
 import { getResource, isText, Missing, readText, SourceError } from "./store";
 import { navigation } from "./navigation";
 import { searchResponse } from "./search";
@@ -118,7 +118,8 @@ export async function serve(request: Request) {
     // Next serves the bundled search assets before this catch-all. A missing
     // optional stylesheet image must never fall through to a public request.
     if (url.pathname.startsWith("/search-ui/")) return new Response(null, { status: 404 });
-    if (url.pathname.toLowerCase().startsWith("/search/")) {
+    const search = url.pathname.toLowerCase().startsWith("/search/");
+    if (search) {
       const result = await searchResponse(request, url);
       if (result) return result;
     }
@@ -133,12 +134,22 @@ export async function serve(request: Request) {
       return new Response(null, { status: 404 });
     const key = keyFor(url);
     const stored = lookup(key);
-    const nav = !stored && offline ? await navigation(url, true) : undefined;
-    if (nav !== undefined) return textResponse(localize(nav, "text/html", url.origin));
-    const r = stored || (await getResource(key, offline));
+    const nav = !stored ? await navigation(url, offline) : undefined;
+    if (nav !== undefined) {
+      // Serve the captured tree immediately. The crawler can still record and
+      // independently compare the publisher's response at this exact address.
+      if (!offline) queueWriter().run(key, 30, key);
+      const localized = localize(nav, "text/html", url.origin);
+      const result = textResponse(localized);
+      const templateType = lookup(url.pathname)?.type;
+      if (localized === nav && templateType && /;\s*charset=["']?utf-8\b/i.test(templateType))
+        result.headers.set("content-type", templateType);
+      return result;
+    }
+    const r = stored || (await getResource(key, offline || search));
     let response: Response | undefined;
     if (!publisher && isText(r.type) && ![204, 304].includes(r.status)) {
-      const original = await readText(r);
+      const original = await readText(r, true);
       const rewritten = localize(original, r.type, url.origin);
       if (rewritten !== original) response = textResponse(rewritten, r.type, r.status);
     }

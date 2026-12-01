@@ -2,13 +2,12 @@ import { Readable } from "node:stream";
 import type { BrowserContext, Page } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
-import { keyFor, searchPage, siteUrl } from "../src/mirror/urls";
+import { anonymousSearchReference, keyFor, siteUrl } from "../src/mirror/urls";
 
 export const signature = (r: Resource) => [r.status, r.type, r.digest, r.location || ""].join(" ");
 
 export function originalResponses(context: BrowserContext, mode: string) {
   const traces = new WeakMap<Page, Map<string, string>>();
-  const writes = new Set<Promise<void>>();
   const enqueue = queueWriter();
   function trace(page: Page) {
     if (!traces.has(page)) traces.set(page, new Map());
@@ -16,43 +15,62 @@ export function originalResponses(context: BrowserContext, mode: string) {
   }
   async function setup() {
     if (mode === "live") {
-      // Interception disables the HTTP cache, as it does on the offline side.
-      await context.route("**/*", (route) => route.continue());
+      await context.route("**/*", async (route) => {
+        const request = route.request();
+        const url = siteUrl(request.url());
+        const pathname = url?.pathname.toLowerCase();
+        if (!url || !pathname?.startsWith("/search/")) return route.continue();
+        if (request.method() !== "GET" || !anonymousSearchReference(url))
+          return route.abort("blockedbyclient");
+        // Keep the anonymous form and its generated ASP.NET resources from
+        // the same visit. Capture the HTTP bytes before Chrome decodes them.
+        try {
+          const response = await route.fetch({ maxRedirects: 0 });
+          try {
+            const bytes = await response.body();
+            const status = response.status();
+            const headers = response.headers();
+            if (
+              status === 200 ||
+              status === 404 ||
+              status === 410 ||
+              (status >= 300 && status < 400 && headers.location)
+            )
+              await archive(
+                keyFor(url),
+                Readable.from([bytes]),
+                headers["content-type"] || "application/octet-stream",
+                status,
+                headers.location || null,
+              );
+            // APIResponse.body() has already removed HTTP transfer compression.
+            delete headers["content-encoding"];
+            delete headers["transfer-encoding"];
+            headers["content-length"] = String(bytes.length);
+            await route.fulfill({ status, headers, body: bytes });
+          } finally {
+            await response.dispose();
+          }
+        } catch (error) {
+          if (!request.frame().page().isClosed()) console.error("Search reference:", String(error));
+          await route.abort("failed").catch(() => {});
+        }
+      });
       context.on("response", (res) => {
         const url = siteUrl(res.url());
-        if (!url || res.request().method() !== "GET") return;
+        if (
+          !url ||
+          url.pathname.toLowerCase().startsWith("/search/") ||
+          res.request().method() !== "GET"
+        )
+          return;
         const key = keyFor(url);
-        // The anonymous form and its ASP.NET resources must come from the same
-        // response generation. Only its language selector is sent upstream.
-        if (url.pathname.toLowerCase() !== searchPage && lookup(key)) return;
-        const task = (async () => {
-          const status = res.status(),
-            headers = res.headers();
-          if (
-            status !== 200 &&
-            status !== 404 &&
-            status !== 410 &&
-            !(status >= 300 && status < 400 && headers.location)
-          )
-            return;
-          if (status >= 300 && status < 400) {
-            // Chrome follows the hop without exposing its response body.
-            // Let the HTTP collector capture both Location and the original bytes.
-            enqueue.run(key, 2, key);
-            return;
-          }
-          await archive(
-            key,
-            Readable.from([await res.body()]),
-            headers["content-type"] || "application/octet-stream",
-            status,
-            headers.location || null,
-          );
-        })().catch(() => {
-          /* An abandoned frame request will be picked up by the crawler. */
-        });
-        writes.add(task);
-        void task.finally(() => writes.delete(task));
+        if (lookup(key)) return;
+        // DevTools strips text byte-order marks and transcodes legacy text to
+        // UTF-8. Let the collector record the original public response.
+        const status = res.status();
+        if (status === 200 || status === 404 || status === 410) enqueue.run(key, 8, key);
+        else if (status >= 300 && status < 400 && res.headers().location) enqueue.run(key, 2, key);
       });
       return;
     }
@@ -93,5 +111,5 @@ export function originalResponses(context: BrowserContext, mode: string) {
       });
     });
   }
-  return { setup, trace, flush: () => Promise.allSettled([...writes]) };
+  return { setup, trace };
 }
