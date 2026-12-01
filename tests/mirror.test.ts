@@ -48,10 +48,24 @@ test("an isolated offline archive", async (t) => {
     }
     assert.equal((await request("/search-ui/absent-image.gif")).status, 404);
     const key = "/content/1033/example/one.html";
+    const translation = "/content/1031/example/one.html";
+    db().prepare("INSERT INTO sitemap(key) VALUES(?)").run(translation);
     await archive(
       key,
       Readable.from(["<title>LocalOnly</title><p>First article</p>"]),
       "text/html",
+    );
+    assert.equal(
+      db().prepare("SELECT priority FROM queue WHERE key=?").get(translation)?.priority,
+      20,
+    );
+    const unpublished = "/content/1033/example/only-in-english.html";
+    await archive(unpublished, Readable.from(["<title>English only</title>"]), "text/html");
+    assert.equal(
+      db()
+        .prepare("SELECT key FROM queue WHERE key=?")
+        .get("/content/1031/example/only-in-english.html"),
+      undefined,
     );
     const results = () =>
       request("/search/default.aspx?lg=en&q=LocalO")

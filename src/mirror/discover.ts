@@ -3,6 +3,16 @@ import { load } from "cheerio";
 import { db, queueWriter } from "./db";
 import { asSource, keyFor, menuPath, siteUrl } from "./urls";
 
+// The original language selector replaces the LCID and checks that the
+// translated article exists. The published sitemap supplies that check offline.
+export function queuePublishedTranslation(key: string) {
+  const article = /^\/content\/(1031|1033)(\/[^?]+\.html?)$/i.exec(key);
+  if (!article) return;
+  const translated = "/content/" + (article[1] === "1031" ? "1033" : "1031") + article[2];
+  if (db().prepare("SELECT 1 FROM sitemap WHERE key=?").get(translated))
+    queueWriter().run(translated, 20, translated);
+}
+
 // Smaller priorities hydrate the dependencies needed to display the active section first.
 export function discover(key: string, type: string, body: string, status = 200) {
   const base = asSource(key);
@@ -101,6 +111,9 @@ export function discover(key: string, type: string, body: string, status = 200) 
       ancRel: "1",
     });
     add("/" + language + "/menu/menu.php?" + menu, opensFrames ? 6 : 35);
-    if (status === 200) indexHtml(key, $);
+    if (status === 200) {
+      indexHtml(key, $);
+      queuePublishedTranslation(key);
+    }
   }
 }

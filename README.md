@@ -16,7 +16,7 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 ## Sivujen tallennus
 
-Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
+Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
 ```sh
 bun run mirror index
