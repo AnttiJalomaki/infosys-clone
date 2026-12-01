@@ -296,17 +296,19 @@ async function pagePair(key: string) {
 }
 
 const code = createHash("sha256");
-async function hashSources(dir: string) {
+async function hashSources(dir: string, includeAssets = false) {
   for (const name of (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
     a.name.localeCompare(b.name),
   )) {
     const absolute = path.join(dir, name.name);
-    if (name.isDirectory()) await hashSources(absolute);
-    else if (name.name.endsWith(".ts")) code.update(absolute).update(await readFile(absolute));
+    if (name.isDirectory()) await hashSources(absolute, includeAssets);
+    else if (includeAssets || name.name.endsWith(".ts"))
+      code.update(absolute).update(await readFile(absolute));
   }
 }
 await hashSources("src");
 await hashSources("scripts");
+await hashSources("public/search-ui", true);
 code.update(await readFile("next.config.ts")).update(await readFile("package.json"));
 const fingerprint = code
   .update(await readFile("bun.lock"))

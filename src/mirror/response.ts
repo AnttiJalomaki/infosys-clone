@@ -75,8 +75,11 @@ export async function serve(request: Request) {
   const offline =
     request.headers.get("x-infosys-offline") === "1" || process.env.INFOSYS_OFFLINE === "1";
   try {
+    // Next serves the bundled search assets before this catch-all. A missing
+    // optional stylesheet image must never fall through to a public request.
+    if (url.pathname.startsWith("/search-ui/")) return new Response(null, { status: 404 });
     if (url.pathname.toLowerCase().startsWith("/search/")) {
-      const result = await searchResponse(request, url, offline);
+      const result = await searchResponse(request, url);
       if (result) return result;
     }
     if (request.method !== "GET" && request.method !== "HEAD")

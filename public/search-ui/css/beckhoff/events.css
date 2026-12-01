@@ -1,0 +1,282 @@
+/*
+BECKHOFF
+Author: blomeyer@comspace.de
+Create Date: 17.10.2008
+Last Modified: 21.10.2008
+*/
+.events_box {
+    width: 535px;
+}
+.eventname_link {
+   text-decoration: none;
+   color: #000000;
+}
+.eventname_link_grey {
+   text-decoration: none;
+   color: #999999;
+}
+.events_box .clr {
+    clear: both;
+    height: 0;
+}
+.events_box h2 {
+    font-size: 14px;
+    font-weight: bold;
+    padding: 0 0 14px 0;
+}
+.events_box div.category_box {
+    float: left;
+    min-height: 1px;
+    padding: 0 40px 15px 0;
+    width: 150px;
+}
+.events_box h2.border_bottom {
+    border-bottom: 1px solid #a3a3a3;
+    margin: 20px 0 14px 0;
+    padding: 0 0 4px 0;
+}
+.events_box div.headline_box {
+    border-bottom: 1px solid #a3a3a3;
+    margin-bottom: 9px;
+}
+.events_box div.headline_box img {
+    margin-bottom: -13px;
+}
+.events_box div.headline_box h2 {
+    margin-bottom: 4px;
+    padding: 0 0 0 190px;
+}
+.events_box div.events_table_head {
+    border-bottom: 1px solid #a3a3a3;
+    height: 20px;
+    margin: 0 0 11px 0;
+}
+.events_box div.events_date {
+    float: left;
+    width: 118px;
+    padding: 0 20px 0 0;
+}
+.events_box div.events_messe {
+     float: left;
+     width: 168px;
+     padding: 0 20px 0 0;
+}
+.events_box div.events_land {
+    float: left;
+    width: 159px;
+    padding: 0 20px 0 0;
+}
+.events_box div.events_info {
+    float: left;
+    width: 30px;
+    overflow: visible;
+}
+.events_box div.trennlinie {
+ border-bottom: 1px solid #cbcbcb;
+ margin: 12px 0 12px 0;
+}
+*+html .events_box div.trennlinie {
+ margin: 0 0 12px 0;
+}
+.events_box div.events_table_head div a {
+    font-size: 14px;
+    font-weight: bold;
+}
+.events_box div.events_table_head div img{
+    display: inline;
+    padding: 0 0 3px 5px;
+}
+ 
+.events_box div.event_col_2 {
+    float: left;
+    width: 345px;
+    padding: 0 0 15px 0;
+}
+
+
+/**
+ * Events details page
+ */
+
+.event-details-column-left {
+    float: left;
+    width: 544px;
+}
+.event-details-column-right {
+    float: right;
+    width: 165px;
+}
+
+.event-details-column-left ul {
+    padding: 0 0 15px 0;
+}
+.event-details-column-left ul li {
+    background-image: url(/search-ui/images/admin/bullet_list.gif);
+    background-position: 0 0.8em;
+    background-repeat: no-repeat;
+    padding: 2px 0 2px 10px;
+    font-size: 100%;
+}
+
+.event-details-teaser {
+    padding: 0 0 30px 0;
+}
+.event-details-teaser p {
+    padding: 0 0 15px 0;
+}
+
+.event-details-info-headline {
+    margin: 0 0 5px 0;
+    padding: 0 0 5px 0;
+    border-bottom: 1px solid #797979;
+    color: #797979;
+}
+
+.event-details-info-list {
+    margin: 0 0 4px 0;
+    padding: 0 0 4px 0;
+    border-bottom: 1px solid #797979;
+}
+
+.event-details-logo img {
+    padding: 2px 0 4px 0;
+}
+
+.event-details-site-plan-headline {
+    min-height: 26px;
+    margin: 0 0 10px 0;
+    padding: 0;
+    border-bottom: 1px solid #797979;
+    color: #797979;
+}
+* html .event-details-site-plan-headline {
+    height: 26px;
+}
+
+.event-details-main-info-headline {
+    min-height: 20px;
+    margin: 0 0 5px 0;
+    padding: 6px 0 0 0;
+    border-bottom: 1px solid #797979;
+    color: #797979;
+}
+* html .event-details-main-info-headline {
+    height: 20px;
+}
+
+.event-details-main-booth-list {
+    margin: 0;
+    padding: 0 0 10px 0;
+}
+.event-details-main-booth-list li {
+    padding: 2px 0 2px 15px;
+    background-image: url(/search-ui/images/admin/bullet-square-red.gif);
+    background-position: 0 0.2em;
+    background-repeat: no-repeat;
+    line-height: 1.2em;
+}
+
+.event-details-further-booth-list {
+    margin: 0;
+    padding: 0 0 10px 0;
+}
+.event-details-further-booth-list li {
+    padding: 2px 0 2px 15px;
+    background-image: url(/search-ui/images/admin/bullet-square-red.gif);
+    background-position: 0 0.2em;
+    background-repeat: no-repeat;
+    line-height: 1.2em;
+}
+
+.event-details-partner-list {
+    margin: 0;
+    padding: 0 0 10px 0;
+}
+.event-details-partner-list li {
+    padding: 2px 0 2px 12px;
+    background-image: url(/search-ui/images/admin/bullet_list.gif);
+    background-position: 0 0.7em;
+    background-repeat: no-repeat;
+    line-height: 1.2em;
+}
+
+.event-details-opening-hours-list {
+    margin: 0;
+    padding: 0 0 10px 0;
+}
+.event-details-opening-hours-list li {
+    padding: 2px 0 2px 12px;
+    background-image: url(/search-ui/images/admin/bullet_list.gif);
+    background-position: 0 0.7em;
+    background-repeat: no-repeat;
+    line-height: 1.2em;
+}
+
+.event-details-site-plan-anchor a,
+.event-details-site-plan-anchor a:hover {
+    padding-left: 10px;
+    background-image: url(/search-ui/images/admin/pfeil_grau.gif);
+    background-position: 0 0em;
+    background-repeat: no-repeat;
+    font-weight: bold;
+    color: #797979;
+    text-decoration: none;
+}
+.event-details-site-plan-anchor a:hover {
+    color: #575757;
+}
+
+.event-details-link-list {
+    margin: 0 0 5px 0;
+    padding: 5px 0 10px 0;
+}
+.event-details-link-list li {
+    position:relative;
+    padding: 3px 0 3px 10px;
+    background-image: url(/search-ui/images/admin/pfeil_grau.gif);
+    background-position: 0 0.29em;
+    background-repeat: no-repeat;
+}
+.event-details-link-list li a,
+.event-details-link-list li a:hover {
+    padding: 0;
+    background: none;
+    font-weight: bold;
+    color: #797979;
+    text-decoration: none;
+}
+.event-details-link-list li a:hover {
+    color: #575757;
+}
+
+.event-details-further-information-list {
+    margin: 0 0 5px 0;
+    padding: 5px 0 10px 0;
+    border-top: 1px solid #797979;
+}
+.event-details-further-information-list li {
+    position:relative;
+    padding: 3px 0 3px 10px;
+    background-image: url(/search-ui/images/admin/pfeil_grau.gif);
+    background-position: 0 0.29em;
+    background-repeat: no-repeat;
+}
+.event-details-further-information-list li a,
+.event-details-further-information-list li a:hover {
+    padding: 0;
+    background: none;
+    font-weight: bold;
+    color: #797979;
+    text-decoration: none;
+}
+.event-details-further-information-list li a:hover {
+    color: #575757;
+}
+.event-details-column-right .anc_more_blue,
+.event-details-column-right .anc_more_blue:hover {
+    color: #797979;
+    background-image: url(/search-ui/images/admin/pfeil_grau.gif);
+}
+.event-details-column-right .anc_more_blue:hover {
+    color: #575757;
+}

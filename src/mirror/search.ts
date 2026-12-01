@@ -1,6 +1,5 @@
-import { load } from "cheerio";
 import { db } from "./db";
-import { getResource, readText } from "./store";
+import { searchForm } from "./search-form";
 import { htmlEscape as esc, searchPage, source } from "./urls";
 
 function words(input: string) {
@@ -25,7 +24,7 @@ const output = (body: string, type = "text/html") =>
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "content-security-policy":
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'self'",
     },
   });
 
@@ -104,7 +103,7 @@ function results(query: string, language: string, params: URLSearchParams) {
     },
   ).join("");
   function arrow(n: number, role: string) {
-    return `<li><a href="${link({ page: String(n) })}"><img class="search-list-pagination-${role}" src="img/bullet-pagination-${role}.gif" alt="${role}"></a></li>`;
+    return `<li><a href="${link({ page: String(n) })}"><img class="search-list-pagination-${role}" src="/search-ui/img/bullet-pagination-${role}.gif" alt="${role}"></a></li>`;
   }
   const controls =
     (first > 1 ? arrow(1, "first") + arrow(first - 1, "prev") : "") +
@@ -153,7 +152,7 @@ function results(query: string, language: string, params: URLSearchParams) {
     </div></div><div class="clearLeft"></div></div>`;
 }
 
-export async function searchResponse(req: Request, url: URL, offline: boolean) {
+export async function searchResponse(req: Request, url: URL) {
   const p = url.searchParams;
   const pathname = url.pathname.toLowerCase();
   if (pathname === "/search/solrproxy.aspx") {
@@ -184,24 +183,5 @@ export async function searchResponse(req: Request, url: URL, offline: boolean) {
   const language = p.get("lg") === "de" ? "de" : "en";
   let query = p.get("q") || "";
   if (req.method === "POST") query = String((await req.formData()).get("solr_contentText") || "");
-  const template = await readText(await getResource(searchPage + "?lg=" + language, offline));
-  // Retain the published form, jQuery UI and styles. Submit to the on-disk
-  // index instead of sending a search term to Web Forms or its analytics.
-  const $ = load(template);
-  $("script").each((_, el) => {
-    const script = $(el);
-    const src = script.attr("src");
-    if (src ? !/jquery/i.test(src) : !script.text().includes("monkeyPatchAutocomplete"))
-      script.remove();
-  });
-  const form = $("form").removeAttr("onsubmit").attr({ method: "get", action: searchPage });
-  form.find('input[type="hidden"]').remove();
-  form.prepend('<input type="hidden" name="lg" value="' + language + '">');
-  $("#button1").removeAttr("onclick");
-  $("#solr_contentText").attr("name", "q").attr("value", query);
-  if (query) $("#suggestbox").after(results(query, language, p));
-  $("body").append(
-    '<script>$(function () { pageLoad(); document.getElementById("solr_contentText").focus(); });</script>',
-  );
-  return output($.html());
+  return output(searchForm(language, query, query ? results(query, language, p) : ""));
 }

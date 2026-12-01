@@ -29,7 +29,9 @@ Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja 
 
 ## Haku
 
-Haku, tulosten sivutus, suodattimet ja täydennysehdotukset käyttävät yksinomaan tämän koneen SQLite FTS5 -indeksiä. Hakutulos avaa arkistossa olevan dokumentin. Indeksi kattaa tallennetut HTML-sivut ja PDF-tiedostot. Popplerin `pdftotext` mahdollistaa myös PDF-tiedostojen tekstisisällön haun. Hakukattavuus kasvaa latauksen mukana. Indeksin voi muodostaa uudelleen olemassa olevista tiedostoista komennolla `bun run mirror reindex`.
+Haku, tulosten sivutus, suodattimet ja täydennysehdotukset käyttävät yksinomaan tämän koneen SQLite FTS5 -indeksiä. Englannin- ja saksankielisen hakulomakkeen tyylit, kuvat ja jQuery-kirjastot toimitetaan sovelluksen mukana. Haku toimii ilman verkkoyhteyttä jo tyhjässä asennuksessa. Ensimmäiset hakutulokset ilmestyvät, kun koneelle on tallennettu hakua vastaavia dokumentteja. [Beckhoffin hakulomake](https://infosys.beckhoff.com/search/default.aspx?lg=en)
+
+Indeksi kattaa tallennetut HTML-sivut ja PDF-tiedostot. Popplerin `pdftotext` mahdollistaa myös PDF-tiedostojen tekstisisällön haun. Indeksin voi muodostaa uudelleen olemassa olevista tiedostoista komennolla `bun run mirror reindex`.
 
 ## Pikselivertailu
 

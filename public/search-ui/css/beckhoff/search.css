@@ -1,0 +1,27 @@
+
+#search-panel {
+	width:                  568px;
+	min-height:             310px;
+	border:                 1px solid #000;
+	position:               absolute;
+	z-index:                1000;
+	background-color:       #fff;
+}
+
+#search-panel form {
+	padding:                16px;
+
+
+}
+
+#search-panel label {
+	display:                none;
+}
+
+#search-panel form .ui-helper-hidden-accessible {
+	display:                none;
+}
+
+#search-panel .ui-autocomplete {
+	width: 100%;
+}

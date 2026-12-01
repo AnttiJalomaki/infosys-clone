@@ -72,8 +72,9 @@ async function exercise(browser: Browser, origin: string, offline: boolean) {
       label: await search.locator('label[for="solr_contentText"]').innerText(),
     };
     if (origin === source) return { states, pictures };
-    await field.fill("TwinCAT");
-    await field.press("Enter");
+    await field.fill("Twin");
+    const suggestion = search.locator(".ui-autocomplete li").filter({ hasText: /^TwinCAT$/i });
+    await suggestion.first().click();
     await search.locator(".search-list-item-headline").first().waitFor();
     for (const n of [1, 2]) {
       if (n === 2) {

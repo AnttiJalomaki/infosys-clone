@@ -1,0 +1,139 @@
+/* Footer */
+.footer {
+    width: 558px;
+}
+#footer {
+    margin-top: 10px;
+    padding: 5px 0 0 2px;
+    background-image: url(/search-ui/images/admin/dotted_line.gif);
+    background-repeat: repeat-x;
+    font-size: 86%;
+    /*font-size: 10px;*/
+}
+#footer2 {    
+    margin-top: 30px;
+    padding: 5px 0 0 2px;
+    border-top: 1px solid black;
+    font-size: 86%;
+    /*font-size: 10px;*/
+}
+#StartpageFooter {
+    margin-top: 10px;
+    padding: 25px 0 0 2px;
+    font-size: 86%;
+    color: #ff0000;
+    /*font-size: 10px;*/
+}
+#toTopLink {
+    width: 60px;
+}
+#backLink a, #toTopLink a, #printLink a, #moreLink a {
+    background-position: 0 0.2em;
+    background-repeat: no-repeat;
+    text-decoration: none;
+}
+#toTopLink a {
+    padding-left: 16px;
+    background-image: url(/search-ui/images/admin/top.gif);
+}
+#backLink {
+    width: 110px;
+}
+#backLink a {
+    padding-left: 12px;
+    background-image: url(/search-ui/images/admin/pfeil_back.gif);
+}
+#copyright {
+    width: 310px;
+}
+#printLink {}
+#printLink a {
+    display: block;
+    width: 20px;
+    padding-right: 2px;
+    background-image: url(/search-ui/images/admin/print.gif);
+    background-position: 0 0.1em;
+}
+#moreLink {
+    margin-bottom:-2px;
+    font-size: 86%;
+    float: right;
+}
+#moreLink a {    
+    padding-right: 12px;
+    background-image: url(/search-ui/images/admin/pfeil_r.gif);
+    background-position:right;
+}
+
+
+/* Next Button */
+#footer-next-button {
+    padding-bottom: 10px;
+    text-align: right;
+}
+
+
+/**
+ * New Footer Styles
+ * JoergP | 14.03.2013
+ */
+
+.footer-reset {
+    margin: 0 !important;
+    padding: 10px 0 0 0 !important;
+    background: none !important;
+    font-size: 86%;
+    /*font-size: 10px;*/
+}
+
+.footer-wide {
+    width: 100% !important;
+}
+
+.footer-small {
+    width: 558px !important;
+}
+
+#footer-inner {
+    padding: 5px 0 0 0;
+    border-top: 1px solid #000;
+}
+
+#footer-to-top-link {
+    width: 58px;
+    padding-left: 2px;
+}
+
+#footer-back-link {
+    width: 55px;
+}
+
+#footer-copyright {
+    width: 53.8%;
+    padding-right: 21%;
+    text-align: center;
+}
+
+#footer-back-link a, #footer-to-top-link a, #footer-print-link a {
+    background-position: 0 0.2em;
+    background-repeat: no-repeat;
+    text-decoration: none;
+}
+
+#footer-to-top-link a {
+    padding-left: 16px;
+    background-image: url(/search-ui/images/admin/top.gif);
+}
+
+#footer-back-link a {
+    padding-left: 12px;
+    background-image: url(/search-ui/images/admin/pfeil_back.gif);
+}
+
+#footer-print-link a {
+    display: block;
+    width: 20px;
+    padding-right: 2px;
+    background-image: url(/search-ui/images/admin/print.gif);
+    background-position: 0 0.1em;
+}
