@@ -2,6 +2,7 @@
 Description=Compare archived InfoSys pages in Chrome
 After=infosys-clone-web.service
 Requires=infosys-clone-web.service
+Wants=infosys-clone-audit-mobile.service
 
 [Service]
 Type=oneshot

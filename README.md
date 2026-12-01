@@ -56,17 +56,17 @@ Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCa
 
 ## Tämän työaseman palvelut
 
-Tässä hakemistorakenteessa käyttäjäkohtaiset systemd-palvelut pitävät sivuston ja lataajan käynnissä. Ajastin käynnistää kokoelman vertailun 15 minuutin välein käyttäjän systemd-istunnossa. Tilanteen näkee seuraavilla komennoilla.
+Tässä hakemistorakenteessa käyttäjäkohtaiset systemd-palvelut pitävät sivuston ja lataajan käynnissä. Ajastin käynnistää kokoelman vertailut 15 minuutin välein. Chrome tarkistaa sivut sekä 1366 × 900 että 390 × 844 pikselin ikkunassa. Kummallakin koolla on oma tarkistusraporttinsa ja jatkokohtansa. Tilanteen näkee seuraavilla komennoilla.
 
 ```sh
 systemctl --user status infosys-clone-web infosys-clone-crawl infosys-clone-audit.timer
 journalctl --user -u infosys-clone-crawl -f
-cat reports/corpus/summary.json
+cat reports/corpus/summary.json reports/corpus-mobile/summary.json
 ```
 
 Toisessa samanrakenteisessa työpuussa palvelut voi ottaa käyttöön näin.
 
 ```sh
-systemctl --user link "$PWD/systemd/infosys-clone-audit.service"
+systemctl --user link "$PWD/systemd/infosys-clone-audit.service" "$PWD/systemd/infosys-clone-audit-mobile.service"
 systemctl --user enable --now "$PWD/systemd/infosys-clone-web.service" "$PWD/systemd/infosys-clone-crawl.service" "$PWD/systemd/infosys-clone-audit.timer"
 ```
