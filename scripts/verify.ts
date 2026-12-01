@@ -8,7 +8,16 @@ import { DatabaseSync } from "node:sqlite";
 import { db, lookup, queueWriter, transaction } from "../src/mirror/db";
 import { rendersAsPage, responsePair } from "./responses";
 import { originalResponses, signature } from "./reference";
-import { asSource, keyFor, menuPath, searchPage, source, siteUrl } from "../src/mirror/urls";
+import {
+  asSource,
+  attachment,
+  keyFor,
+  localPath,
+  menuPath,
+  searchPage,
+  source,
+  siteUrl,
+} from "../src/mirror/urls";
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
@@ -162,6 +171,31 @@ function content(page: Page, key: string) {
   if (name && page.frame({ name })) return page.frame({ name })!;
   return page.frames().find((frame) => frame.name() === "main") || page.mainFrame();
 }
+async function linkedDownloads(frame: Frame, original: boolean) {
+  const links = await frame.locator("a[href],area[href]").evaluateAll((nodes) => {
+    const defaultTarget = document.querySelector("base[target]")?.getAttribute("target") || "";
+    return nodes.flatMap((node) => {
+      const href = (node as HTMLAnchorElement).href;
+      if (typeof href !== "string" || !/\.[a-z0-9]{1,12}(?:[?#]|$)/i.test(href)) return [];
+      return [
+        {
+          href,
+          target: node.getAttribute("target") ?? defaultTarget,
+          download: node.getAttribute("download"),
+        },
+      ];
+    });
+  });
+  return links.flatMap(({ href, target, download }) => {
+    if (!URL.canParse(href)) return [];
+    const address = new URL(href);
+    const remote = siteUrl(address.origin === local ? address.pathname + address.search : href);
+    if (!remote || !attachment(remote)) return [];
+    return [
+      { key: keyFor(remote), href: original ? local + localPath(address) : href, target, download },
+    ];
+  });
+}
 async function documentLabel(frame: Frame) {
   return frame.evaluate(
     () =>
@@ -238,11 +272,13 @@ async function pagePair(key: string) {
     await Promise.all([ready(ref, source + key), ready(test, local + key)]);
     const a = content(ref, key),
       b = content(test, key);
-    const [da, dbox, ta, tb] = await Promise.all([
+    const [da, dbox, ta, tb, expectedFiles, actualFiles] = await Promise.all([
       dimensions(a),
       dimensions(b),
       documentLabel(a),
       documentLabel(b),
+      linkedDownloads(a, true),
+      linkedDownloads(b, false),
     ]);
     const expected = new URL(a.url()),
       actual = new URL(b.url());
@@ -284,9 +320,15 @@ async function pagePair(key: string) {
         }
       }
     const trace = raw.trace(ref);
+    for (const { key: linked } of expectedFiles) {
+      const file = lookup(linked);
+      if (!file) queueWriter().run(linked, 6, linked);
+      trace.set(linked, file ? signature(file) : "");
+    }
     const waitingFor = [...trace].filter(([, v]) => !v).map(([k]) => k);
     if (waitingFor.length) return { key, passed: false, waitingFor };
     const missing = [...clone.errors].filter((e) => !original.errors.has(e));
+    const linksMatch = JSON.stringify(expectedFiles) === JSON.stringify(actualFiles);
     const requested = keyFor(asSource(key));
     const statusMatches = [requested, keyFor(expected)].every((url) => {
       const status = original.documents.get(url);
@@ -305,9 +347,11 @@ async function pagePair(key: string) {
       localStatus: clone.documents.get(requested),
       sources: Object.fromEntries(trace),
       differingPixels: differing,
+      linkedDownloads: expectedFiles.length,
+      ...(linksMatch ? {} : { linkDifference: { expected: expectedFiles, actual: actualFiles } }),
       originalErrors: [...original.errors],
       missing,
-      passed: geometry && !differing && !missing.length && statusMatches,
+      passed: geometry && !differing && !missing.length && statusMatches && linksMatch,
     };
   } catch (error) {
     const waitingFor = [...raw.trace(ref)].filter(([, v]) => !v).map(([k]) => k);
@@ -350,7 +394,7 @@ audit.exec(
 );
 const prior = audit.prepare("SELECT passed,sources FROM checks WHERE suite=? AND key=?");
 const record = audit.prepare("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)");
-const resumed = has("--resume");
+const resumed = has("--resume") && reference === "archive";
 let pass = 0,
   fail = 0,
   skipped = 0,
