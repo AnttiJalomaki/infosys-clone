@@ -23,6 +23,8 @@ bun run mirror index
 bun run mirror crawl
 ```
 
+Komento `bun run mirror index` tarkistaa koko osoitelistan uudelleen julkiselta sivustolta. Jatkuva lataus tekee saman kerran vuorokaudessa sekä ennen tyhjän jonon sulkemista. Uusi lista tulee voimaan, kun lataaja on lukenut kaikki sen sivukartat. Lisätyt osoitteet päätyvät latausjonoon. Kun Beckhoff muuttaa tallennetun dokumentin muokkauspäivää, lataaja tarkistaa dokumentin ja sen upotetut tiedostot uudelleen. Sivukartasta poistuneen dokumentin tila tarkistetaan sen alkuperäisestä osoitteesta. Edellinen tallenne on käytettävissä haun ajan.
+
 Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Niistä 300 233 johti HTML-sivuun ja 9 148 ladattavaan tiedostoon. Viiden sekunnin hakuvälillä sivukartan osoitteiden läpikäynti kestää vähintään noin 18 vuorokautta. Sivukartan ulkopuoliset valikot ja kuvat kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
 
 Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
@@ -52,7 +54,7 @@ bun run verify --all --resume --headless --reference=archive --out=reports/corpu
 
 Kokoelman tarkistus toistaa Beckhoffin alkuperäiset sivut Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se tarkistaa myös dokumenttipyynnön HTTP-tilan. Beckhoffin 404- ja 410-sivuista tarkistetaan sekä virhekoodi että ulkoasu. Kuvista, tyyleistä, skripteistä ja muista tiedostoista verrataan mediatyyppiä, pituutta ja SHA-256-tiivistettä. Tekstitiedostossa sallittu muunnos on sivuston omien linkkien ohjaus paikalliseen osoitteeseen. Uudelleenohjauksista verrataan lisäksi kohdeosoitetta.
 
-Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCapture` laskee puuttuvat sivukarttaosoitteet ja `awaitingLinkedCapture` muista linkeistä löytyneet puuttuvat osoitteet. `awaitingPageDependencies` kertoo, montako tallennettua sivua odottaa vielä esimerkiksi kuvaa tai valikkoa. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
+Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCapture` laskee puuttuvat sivukarttaosoitteet ja `awaitingLinkedCapture` muista linkeistä löytyneet puuttuvat osoitteet. `awaitingRevalidation` laskee tallennetut osoitteet, joiden päivitys odottaa lähdevastausta. `awaitingPageDependencies` kertoo, montako tallennettua sivua odottaa vielä esimerkiksi kuvaa tai valikkoa. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
 
 ## Tämän työaseman palvelut
 

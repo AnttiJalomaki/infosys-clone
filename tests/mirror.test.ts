@@ -178,5 +178,166 @@ test("an isolated offline archive", async (t) => {
       }
     },
   );
+  await t.test(
+    "publish a complete sitemap revision and keep good captures until replacement",
+    async () => {
+      const { refreshSitemaps } = await import("../scripts/sitemaps");
+      const { getResource, readText } = await import("../src/mirror/store");
+      const article = "/content/1033/revision/article.html";
+      const retired = "/content/1033/revision/retired.html";
+      const added = "/content/1033/revision/new.html";
+      const image = "/revision/picture.svg";
+      const asset = "/revision/style.css";
+      const icon = "/revision/icon.png";
+      const source = "https://infosys.beckhoff.com";
+      const snapshot =
+        (entries: [string, string][], malformed = false) =>
+        async (key: string) => {
+          const link = (path: string) => "<sitemap><loc>" + source + path + "</loc></sitemap>";
+          const files: Record<string, string> = {
+            "/sitemap.xml":
+              "<sitemapindex>" + link("/nested.xml") + link("/topics.xml") + "</sitemapindex>",
+            "/nested.xml": "<sitemapindex>" + link("/topics.xml") + "</sitemapindex>",
+            "/topics.xml":
+              '<urlset xmlns:i="urn:images">' +
+              entries
+                .map(
+                  ([path, date]) =>
+                    "<url><lastmod>" +
+                    date +
+                    "</lastmod><i:image><i:loc>/elsewhere.png</i:loc></i:image><loc>" +
+                    source +
+                    path +
+                    "</loc></url>",
+                )
+                .join("") +
+              (malformed ? "" : "</urlset>"),
+          };
+          return new Response(files[key] ?? "missing", {
+            status: key in files ? 200 : 404,
+            headers: { "content-type": "application/xml" },
+          });
+        };
+      const initial: [string, string][] = [
+        [article, "2026-01-01"],
+        [retired, "2026-01-01"],
+      ];
+      const changed: [string, string][] = [
+        [article, "2026-02-01"],
+        [added, "2026-02-01"],
+      ];
+      const current: [string, string][] = [
+        [article, "2026-03-01"],
+        [added, "2026-02-01"],
+      ];
+      const sql = db();
+      const pending = (key: string) =>
+        sql.prepare("SELECT version FROM revalidations WHERE key=?").get(key)?.version;
+      const capture = (
+        key: string,
+        text: string,
+        type = "text/html",
+        status = 200,
+        version?: string,
+      ) => archive(key, Readable.from([text]), type, status, null, version);
+      await refreshSitemaps(snapshot(initial));
+      const old = await capture(article, "<title>Before</title>");
+      await capture(retired, "<title>Old page</title>");
+      await capture(image, "<svg/>", "image/svg+xml");
+      await capture(asset, "body{}", "text/css");
+      const oldMap = lookup("/topics.xml")!.digest;
+      await assert.rejects(refreshSitemaps(snapshot(changed, true)));
+      await assert.rejects(
+        refreshSitemaps(async (key) =>
+          key === "/topics.xml" ? new Response(null, { status: 503 }) : snapshot(changed)(key),
+        ),
+      );
+      assert.equal(lookup("/topics.xml")!.digest, oldMap);
+      assert.deepEqual(
+        sql
+          .prepare("SELECT key FROM sitemap ORDER BY key")
+          .all()
+          .map((row) => row.key),
+        [article, retired],
+      );
+      assert.equal(pending(article), undefined);
+      assert.deepEqual(await refreshSitemaps(snapshot(changed)), {
+        maps: 3,
+        urls: 2,
+        added: 1,
+        changed: 1,
+        unlisted: 1,
+      });
+      const first = String(pending(article));
+      assert.equal(pending(retired), first);
+      assert.ok(sql.prepare("SELECT 1 FROM queue WHERE key=?").get(added));
+      assert.equal(lookup(article)?.digest, old.digest);
+      globalThis.fetch = async () => new Response(null, { status: 503 });
+      try {
+        await assert.rejects(getResource(article, false, first));
+      } finally {
+        globalThis.fetch = loopback;
+      }
+      assert.equal(pending(article), first);
+      assert.equal(lookup(article)?.digest, old.digest);
+
+      await refreshSitemaps(snapshot(current));
+      const latest = String(pending(article));
+      assert.notEqual(latest, first);
+      await capture(article, "<title>Obsolete</title>", "text/html", 200, first);
+      assert.equal(lookup(article)?.digest, old.digest);
+      const fresh =
+        '<title>New revision</title><img src="' +
+        image +
+        '"><link rel="stylesheet" href="' +
+        asset +
+        '">';
+      let finishOldRequest!: (response: Response) => void;
+      globalThis.fetch = () =>
+        new Promise<Response>((resolve) => {
+          finishOldRequest = resolve;
+        });
+      const oldRequest = getResource(article, false, true);
+      globalThis.fetch = async () =>
+        new Response(fresh, { headers: { "content-type": "text/html" } });
+      try {
+        assert.equal(await readText(await getResource(article, false, latest)), fresh);
+      } finally {
+        finishOldRequest(
+          new Response("<title>Old transfer</title>", { headers: { "content-type": "text/html" } }),
+        );
+        globalThis.fetch = loopback;
+      }
+      assert.equal(await readText(await oldRequest), fresh);
+      assert.equal(pending(article), undefined);
+      assert.equal(pending(image), latest);
+      assert.equal(pending(asset), latest);
+      await capture(asset, "body{background:url(" + icon + ")}", "text/css", 200, latest);
+      assert.equal(pending(icon), latest);
+      await capture(image, "<svg/>", "image/svg+xml", 200, latest);
+      await capture(retired, "<title>Gone</title>", "text/html", 410, first);
+      assert.equal(lookup(retired)?.status, 410);
+      assert.equal(
+        sql.prepare("SELECT key FROM indexed_articles WHERE key=?").get(retired),
+        undefined,
+      );
+
+      // A slower concurrent manifest cannot replace one that finished in the meantime.
+      let release!: () => void;
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      const slower = refreshSitemaps(async (key) => {
+        await gate;
+        return snapshot(initial)(key);
+      });
+      const stable = await refreshSitemaps(snapshot(current));
+      release();
+      assert.deepEqual(await slower, { superseded: true, maps: 3 });
+      assert.deepEqual(stable, { maps: 3, urls: 2, added: 0, changed: 0, unlisted: 0 });
+      assert.equal(pending(article), undefined);
+      assert.equal(await readText(lookup(article)!), fresh);
+    },
+  );
   assert.equal(outbound, 0);
 });

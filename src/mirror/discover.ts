@@ -1,6 +1,7 @@
 import { indexHtml } from "./search-index";
 import { load } from "cheerio";
-import { db, queueWriter } from "./db";
+import { db, queueRevision, queueWriter } from "./db";
+import { parseSitemap } from "./sitemap";
 import { asSource, keyFor, menuPath, siteUrl } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
@@ -14,7 +15,7 @@ export function queuePublishedTranslation(key: string) {
 }
 
 // Smaller priorities hydrate the dependencies needed to display the active section first.
-export function discover(key: string, type: string, body: string, status = 200) {
+export function discover(key: string, type: string, body: string, status = 200, version?: string) {
   const base = asSource(key);
   const enqueue = queueWriter();
   function add(value: string | undefined, priority: number) {
@@ -26,7 +27,9 @@ export function discover(key: string, type: string, body: string, status = 200) 
       if (id && /^\d+$/.test(id)) url.search = "?id=" + id;
     }
     const target = keyFor(url);
-    if (target !== key) enqueue.run(target, priority, target);
+    if (target === key) return;
+    if (version && priority <= 6) queueRevision(target, version, priority);
+    else enqueue.run(target, priority, target);
   }
   function cssReferences(css: string) {
     const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -38,17 +41,14 @@ export function discover(key: string, type: string, body: string, status = 200) 
   }
 
   if (/^\/(?:content\/\d+\/)?sitemap\d*\.xml$/i.test(base.pathname)) {
+    if (db().prepare("SELECT 1 FROM settings WHERE key='sitemaps-version'").get()) return;
     const page = db().prepare(
       "INSERT INTO sitemap(key,lastmod) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET lastmod=excluded.lastmod",
     );
-    for (const m of body.matchAll(
-      /<(sitemap|url)>\s*<loc>([^<]+)<\/loc>(?:\s*<lastmod>([^<]+)<\/lastmod>)?/gi,
-    )) {
-      const child = siteUrl(m[2].replaceAll("&amp;", "&"), base);
-      if (!child) continue;
-      const target = keyFor(child);
-      if (m[1] === "url") page.run(target, m[3] || null);
-      add(child.href, m[1] === "url" ? 50 : 0);
+    const sitemap = parseSitemap(key, body);
+    for (const entry of sitemap.entries) {
+      if (!sitemap.index) page.run(entry.key, entry.lastmod);
+      add(entry.key, sitemap.index ? 0 : 50);
     }
     return;
   }

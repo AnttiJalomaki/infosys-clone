@@ -5,11 +5,20 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import mime from "mime";
 import robotsParser from "robots-parser";
-import { db, fileOf, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
+import {
+  db,
+  fileOf,
+  finishCapture,
+  lookup,
+  queueWriter,
+  statistics,
+  transaction,
+} from "../src/mirror/db";
 import { load } from "cheerio";
 import { indexArticle, indexHtml, pdfText, removeArticle } from "../src/mirror/search-index";
-import { archive, getResource, readText, SourceError } from "../src/mirror/store";
+import { archive, getResource, readText, requestSource, SourceError } from "../src/mirror/store";
 import { asSource, keyFor, source } from "../src/mirror/urls";
+import { refreshSitemaps } from "./sitemaps";
 
 const seeds = [
   "/",
@@ -60,14 +69,53 @@ async function importTree(folder: string, dir = folder) {
 }
 
 const agent = "InfoSys-LocalMirror";
+const day = 86_400_000;
+function settingTime(key: string) {
+  return Number(db().prepare("SELECT value FROM settings WHERE key=?").get(key)?.value || 0);
+}
+function setTime(key: string, value: number) {
+  db().prepare("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)").run(key, String(value));
+}
+
+function sourceBackoff(error: unknown, seconds: number) {
+  if (error instanceof SourceError && [429, 503].includes(error.status)) {
+    transaction(() => {
+      const end = Date.now() + seconds * 1000;
+      setTime("crawl-next", Math.max(settingTime("crawl-next"), end));
+      setTime("crawl-backoff", Math.max(settingTime("crawl-backoff"), end));
+    });
+  }
+}
 async function rules() {
   const prior = lookup("/robots.txt");
-  const stale =
-    !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > 86_400_000;
+  const stale = !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > day;
   const r = await getResource("/robots.txt", false, stale);
   const parser = robotsParser(source + "/robots.txt", await readText(r));
   const delay = Math.max(1000, (parser.getCrawlDelay(agent) || 0) * 1000);
   return { parser, delay, at: Date.now() };
+}
+
+async function updateIndex(robots: Awaited<ReturnType<typeof rules>>) {
+  return refreshSitemaps(async (key) => {
+    if (robots.parser.isAllowed(asSource(key).href, agent) === false)
+      throw new Error("The source excludes sitemap " + key + " from crawling");
+    // Reserve one request at a time on the same clock as the document worker.
+    // An explicitly requested index refresh can run alongside the normal crawl.
+    do {
+      const at = transaction(() => {
+        const next = Math.max(Date.now(), settingTime("crawl-next"));
+        setTime("crawl-next", next + robots.delay);
+        return next;
+      });
+      await wait(Math.max(0, at - Date.now()));
+    } while (settingTime("crawl-backoff") > Date.now());
+    try {
+      return await requestSource(key);
+    } catch (error) {
+      sourceBackoff(error, Math.max(30, error instanceof SourceError ? error.retryAfter : 0));
+      throw error;
+    }
+  });
 }
 
 // The timestamp and the queue lease are shared by all mirror processes.
@@ -76,9 +124,7 @@ function claim(delay: number, indexOnly: boolean) {
   return transaction(() => {
     const sql = db();
     const now = Date.now();
-    const last = Number(
-      sql.prepare("SELECT value FROM settings WHERE key='crawl-next'").get()?.value || 0,
-    );
+    const last = settingTime("crawl-next");
     if (last > now) return { wait: last - now };
     const scope = indexOnly
       ? "AND (key='/sitemap.xml' OR key GLOB '/content/[0-9]*/sitemap*.xml')"
@@ -93,8 +139,15 @@ function claim(delay: number, indexOnly: boolean) {
       return row?.at ? { wait: Math.min(60_000, Math.max(100, Number(row.at) - now)) } : {};
     }
     sql.prepare("UPDATE queue SET available=? WHERE key=?").run(now + 150_000, next.key);
-    sql.prepare("INSERT OR REPLACE INTO settings VALUES('crawl-next',?)").run(String(now + delay));
-    return { key: String(next.key), attempts: Number(next.attempts) };
+    setTime("crawl-next", now + delay);
+    const version = sql
+      .prepare("SELECT version FROM revalidations WHERE key=?")
+      .get(next.key)?.version;
+    return {
+      key: String(next.key),
+      attempts: Number(next.attempts),
+      version: version ? String(version) : undefined,
+    };
   });
 }
 
@@ -102,22 +155,45 @@ async function crawl(indexOnly: boolean, limit: number) {
   seed();
   let robots = await rules(),
     count = 0;
+  const fullCrawl = !indexOnly && limit === Infinity;
+  let nextIndexCheck = settingTime("sitemaps-checked") + day;
+  let checkBeforeExit = true;
   while (count < limit) {
-    if (Date.now() - robots.at > 86_400_000) robots = await rules();
+    if (Date.now() - robots.at > day) robots = await rules();
+    if (fullCrawl && Date.now() >= nextIndexCheck) {
+      try {
+        console.log("Published sitemap", JSON.stringify(await updateIndex(robots)));
+        nextIndexCheck = Date.now() + day;
+        checkBeforeExit = false;
+      } catch (error) {
+        console.error("Sitemap refresh:", String(error));
+        nextIndexCheck = Math.max(Date.now() + 15 * 60_000, settingTime("crawl-backoff"));
+      }
+    }
     const task = claim(robots.delay, indexOnly);
     if ("wait" in task) {
       await wait(task.wait);
       continue;
     }
-    if (!task.key) break;
-    const { key, attempts } = task;
+    if (!task.key) {
+      if (!fullCrawl || !checkBeforeExit) break;
+      console.log("Closing sitemap check", JSON.stringify(await updateIndex(robots)));
+      checkBeforeExit = false;
+      nextIndexCheck = Date.now() + day;
+      continue;
+    }
+    const { key, attempts, version } = task;
+    checkBeforeExit = true;
     if (robots.parser.isAllowed(asSource(key).href, agent) === false) {
-      db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      transaction(() => {
+        db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
+        db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      });
       continue;
     }
     try {
-      const r = await getResource(key);
-      db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      const r = await getResource(key, false, version || false);
+      finishCapture(key);
       console.log(r.status, r.size, key);
     } catch (error) {
       const seconds = Math.max(
@@ -125,13 +201,12 @@ async function crawl(indexOnly: boolean, limit: number) {
         error instanceof SourceError ? error.retryAfter : 0,
       );
       db()
-        .prepare("UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=?")
-        .run(Date.now() + seconds * 1000, String(error), key);
-      if (error instanceof SourceError && [429, 503].includes(error.status)) {
-        db()
-          .prepare("UPDATE settings SET value=max(CAST(value AS INTEGER),?) WHERE key='crawl-next'")
-          .run(Date.now() + seconds * 1000);
-      }
+        .prepare(
+          `UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=?
+          AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`,
+        )
+        .run(Date.now() + seconds * 1000, String(error), key, version ?? null);
+      sourceBackoff(error, seconds);
       console.error(String(error));
     }
     count++;
@@ -174,7 +249,10 @@ switch (command) {
   case "crawl": {
     if (arg && (arg !== "--limit" || !/^\d+$/.test(rest[0] || "")))
       throw new Error("Expected --limit <count>");
-    await crawl(command === "index", arg ? Number(rest[0]) : Infinity);
+    if (command === "index" && !arg) {
+      seed();
+      console.log("Published sitemap", JSON.stringify(await updateIndex(await rules())));
+    } else await crawl(command === "index", arg ? Number(rest[0]) : Infinity);
     console.log(JSON.stringify(statistics(), null, 2));
     break;
   }

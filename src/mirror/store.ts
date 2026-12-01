@@ -4,7 +4,19 @@ import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { dataDir, db, fileOf, lookup, queueWriter, transaction, type Resource } from "./db";
+import {
+  dataDir,
+  db,
+  fileOf,
+  finishCapture,
+  lookup,
+  queueRevision,
+  queueWriter,
+  recordResource,
+  sourceRevision,
+  transaction,
+  type Resource,
+} from "./db";
 import { indexArticle, pdfText, removeArticle } from "./search-index";
 import { discover } from "./discover";
 import { asSource, documentPath, keyFor, searchPage, siteUrl } from "./urls";
@@ -28,13 +40,7 @@ export function readText(r: Resource) {
   return readFile(fileOf(r)).then((bytes) => decode(bytes, r.type));
 }
 
-export async function archive(
-  key: string,
-  stream: Readable,
-  type: string,
-  status = 200,
-  location: string | null = null,
-) {
+export async function storeBlob(stream: Readable, inspect?: (file: string) => Promise<void>) {
   const tmpDir = path.join(dataDir, "tmp");
   await mkdir(tmpDir, { recursive: true });
   const tmpFile = path.join(tmpDir, randomUUID());
@@ -52,11 +58,30 @@ export async function archive(
     const digest = hash.digest("hex");
     const file = fileOf({ digest });
     await mkdir(path.dirname(file), { recursive: true });
+    if (inspect) await inspect(tmpFile);
+    await rename(tmpFile, file);
+    return { digest, size };
+  } finally {
+    await rm(tmpFile, { force: true });
+  }
+}
+
+export async function archive(
+  key: string,
+  stream: Readable,
+  type: string,
+  status = 200,
+  location: string | null = null,
+  version?: string,
+  observedRevision?: string | null,
+) {
+  let text: string | undefined;
+  const blob = await storeBlob(stream, async (tmpFile) => {
     const errorPage =
       (status === 404 || status === 410) &&
       /html/i.test(type) &&
       documentPath.test(asSource(key).pathname);
-    const text =
+    text =
       isText(type) && (status === 200 || errorPage)
         ? decode(await readFile(tmpFile), type)
         : undefined;
@@ -70,33 +95,36 @@ export async function archive(
       )
     )
       throw new Error("The origin returned an error document");
-    await rename(tmpFile, file);
-    const pdf =
-      status === 200 && key.startsWith("/content/") && type.startsWith("application/pdf")
-        ? await pdfText(file, key)
-        : undefined;
-    transaction(() => {
-      db()
-        .prepare(
-          `INSERT OR REPLACE INTO resources(key,status,type,digest,size,location) VALUES(?,?,?,?,?,?)`,
-        )
-        .run(key, status, type, digest, size, location);
-      if (text !== undefined) discover(key, type, text, status);
-      if (pdf) indexArticle(key, pdf.title, pdf.body);
-      else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))
-        removeArticle(key);
-      const destination =
-        location && status >= 300 && status < 400 ? siteUrl(location, asSource(key)) : undefined;
-      if (destination) {
-        const target = keyFor(destination);
-        queueWriter().run(target, 2, target);
-      }
-      db().prepare("DELETE FROM queue WHERE key=?").run(key);
-    });
+  });
+  const pdf =
+    status === 200 && key.startsWith("/content/") && type.startsWith("application/pdf")
+      ? await pdfText(fileOf(blob), key)
+      : undefined;
+  return transaction(() => {
+    // A slower request from an earlier sitemap revision must not overwrite
+    // a response already accepted for the newer revision.
+    const superseded = version
+      ? db().prepare("SELECT version FROM revalidations WHERE key=?").get(key)?.version !== version
+      : observedRevision !== undefined && sourceRevision(key) !== observedRevision;
+    if (superseded) {
+      const current = lookup(key);
+      if (current) return current;
+    }
+    recordResource({ key, status, type, location, ...blob });
+    if (text !== undefined) discover(key, type, text, status, version);
+    if (pdf) indexArticle(key, pdf.title, pdf.body);
+    else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))
+      removeArticle(key);
+    const destination =
+      location && status >= 300 && status < 400 ? siteUrl(location, asSource(key)) : undefined;
+    if (destination) {
+      const target = keyFor(destination);
+      if (version) queueRevision(target, version, 2);
+      else queueWriter().run(target, 2, target);
+    }
+    finishCapture(key, version);
     return lookup(key)!;
-  } finally {
-    await rm(tmpFile, { force: true });
-  }
+  });
 }
 
 export class Missing extends Error {}
@@ -114,22 +142,27 @@ const pending = new Map<string, Promise<Resource>>();
 export async function getResource(
   key: string,
   offline = false,
-  refresh = false,
+  refresh: boolean | string = false,
 ): Promise<Resource> {
   const current = lookup(key);
   if (current && !refresh) return current;
-  if (offline || process.env.INFOSYS_OFFLINE === "1") {
-    if (current) return current;
-    throw new Missing("This resource has not been archived: " + key);
-  }
-  const inFlight = pending.get(key);
+  if (offline || process.env.INFOSYS_OFFLINE === "1")
+    throw new Missing(
+      current
+        ? "Refresh requires the public site: " + key
+        : "This resource has not been archived: " + key,
+    );
+  const version = typeof refresh === "string" ? refresh : undefined;
+  const jobKey = version ? key + "\0" + version : key;
+  const inFlight = pending.get(jobKey);
   if (inFlight) return inFlight;
-  const job = fetchResource(key).finally(() => pending.delete(key));
-  pending.set(key, job);
+  const job = fetchResource(key, version).finally(() => pending.delete(jobKey));
+  pending.set(jobKey, job);
   return job;
 }
 
-async function fetchResource(key: string) {
+export async function requestSource(key: string) {
+  if (process.env.INFOSYS_OFFLINE === "1") throw new Missing("The archive is offline: " + key);
   const url = asSource(key);
   if (url.pathname.toLowerCase() === "/search/solrproxy.aspx")
     throw new Error("Suggestions are served exclusively by the local search index");
@@ -154,6 +187,13 @@ async function fetchResource(key: string) {
       "Origin returned HTTP " + status + " for " + key,
     );
   }
+  return response;
+}
+
+async function fetchResource(key: string, version?: string) {
+  const observedRevision = version ? undefined : sourceRevision(key);
+  const response = await requestSource(key);
+  const { status, headers } = response;
   const stream = response.body
     ? Readable.from(response.body as unknown as AsyncIterable<Uint8Array>)
     : Readable.from([]);
@@ -163,5 +203,7 @@ async function fetchResource(key: string) {
     headers.get("content-type") || "application/octet-stream",
     status,
     headers.get("location"),
+    version,
+    observedRevision,
   );
 }

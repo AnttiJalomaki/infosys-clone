@@ -20,6 +20,8 @@ export function db() {
       size INTEGER NOT NULL, location TEXT, captured TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS sitemap (key TEXT PRIMARY KEY, lastmod TEXT);
+    CREATE TABLE IF NOT EXISTS revalidations (key TEXT PRIMARY KEY, version TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS queue (
       key TEXT PRIMARY KEY, priority INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
       available INTEGER NOT NULL DEFAULT 0, error TEXT
@@ -61,6 +63,56 @@ export function lookup(key: string) {
     Resource | undefined;
 }
 
+export function recordResource(r: Omit<Resource, "captured">) {
+  db()
+    .prepare(
+      "INSERT OR REPLACE INTO resources(key,status,type,digest,size,location) VALUES(?,?,?,?,?,?)",
+    )
+    .run(r.key, r.status, r.type, r.digest, r.size, r.location);
+}
+
+export function sourceRevision(key: string) {
+  const row = db().prepare("SELECT version FROM resource_revisions WHERE key=?").get(key);
+  return row ? String(row.version) : null;
+}
+
+export function queueRevision(key: string, version: string, priority: number) {
+  const sql = db();
+  const marked = sql
+    .prepare(
+      `INSERT INTO revalidations(key,version) SELECT ?,?
+    WHERE NOT EXISTS (SELECT 1 FROM resource_revisions WHERE key=? AND version>=?)
+    ON CONFLICT(key) DO UPDATE SET version=excluded.version WHERE excluded.version>revalidations.version`,
+    )
+    .run(key, version, key, version);
+  if (marked.changes)
+    sql
+      .prepare(
+        `INSERT INTO queue(key,priority) VALUES(?,?)
+      ON CONFLICT(key) DO UPDATE SET priority=min(queue.priority,excluded.priority),
+        available=CASE WHEN queue.error IS NULL THEN queue.available ELSE 0 END, attempts=0, error=NULL`,
+      )
+      .run(key, priority);
+}
+
+export function finishCapture(key: string, version?: string) {
+  const sql = db();
+  if (version) {
+    sql
+      .prepare(
+        `INSERT INTO resource_revisions(key,version) VALUES(?,?)
+      ON CONFLICT(key) DO UPDATE SET version=max(resource_revisions.version,excluded.version)`,
+      )
+      .run(key, version);
+    sql.prepare("DELETE FROM revalidations WHERE key=? AND version=?").run(key, version);
+  }
+  sql
+    .prepare(
+      "DELETE FROM queue WHERE key=? AND NOT EXISTS (SELECT 1 FROM revalidations WHERE key=?)",
+    )
+    .run(key, key);
+}
+
 export function fileOf(resource: Pick<Resource, "digest">) {
   return path.join(dataDir, "blobs", resource.digest.slice(0, 2), resource.digest);
 }
@@ -73,6 +125,9 @@ export function queueWriter() {
 
 export function statistics() {
   const one = (query: string) => Number(db().prepare(query).get()?.n ?? 0);
+  const checkedAt = db()
+    .prepare("SELECT value FROM settings WHERE key='sitemaps-checked'")
+    .get()?.value;
   const counts = db()
     .prepare(
       `SELECT count(*) AS urls,
@@ -86,6 +141,7 @@ export function statistics() {
     )
     .get()!;
   return {
+    sitemapCheckedAt: checkedAt ? new Date(Number(checkedAt)).toISOString() : null,
     sitemapUrls: Number(counts.urls),
     sitemapPages: Number(counts.pages),
     sitemapDownloads: Number(counts.downloads),
@@ -97,6 +153,7 @@ export function statistics() {
     sourceErrors: one("SELECT count(*) n FROM resources WHERE status>=400"),
     indexedArticles: one("SELECT count(*) n FROM indexed_articles"),
     queued: one("SELECT count(*) n FROM queue"),
+    awaitingRevalidation: one("SELECT count(*) n FROM revalidations"),
     retrying: one("SELECT count(*) n FROM queue WHERE error IS NOT NULL"),
   };
 }

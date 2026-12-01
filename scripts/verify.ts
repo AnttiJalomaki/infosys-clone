@@ -48,12 +48,15 @@ function inventorySnapshot() {
     const count = (query: string) => Number(sql.prepare(query).get()!.n);
     return {
       paths: sql
-        .prepare("SELECT key FROM resources ORDER BY key")
+        .prepare(
+          "SELECT key FROM resources WHERE key NOT IN (SELECT key FROM revalidations) ORDER BY key",
+        )
         .all()
         .map((row) => String(row.key)),
       sitemap: count("SELECT count(*) n FROM sitemap WHERE key NOT IN (SELECT key FROM resources)"),
       linked: count(`SELECT count(*) n FROM queue WHERE key NOT IN (SELECT key FROM sitemap)
         AND key NOT IN (SELECT key FROM resources)`),
+      revalidation: count("SELECT count(*) n FROM revalidations JOIN resources USING(key)"),
     };
   });
 }
@@ -70,7 +73,9 @@ for (const key of paths) {
   )
     throw new Error("Use verify:flows to test search terms against the local index");
 }
-const awaitingCapture = inventory ? inventory.sitemap + inventory.linked : 0;
+const awaitingCapture = inventory
+  ? inventory.sitemap + inventory.linked + inventory.revalidation
+  : 0;
 
 const headless = has("--headless") || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
 const browser = await chromium.launch({
@@ -406,6 +411,7 @@ const summary = {
     ? {
         awaitingSitemapCapture: inventory.sitemap,
         awaitingLinkedCapture: inventory.linked,
+        awaitingRevalidation: inventory.revalidation,
         awaitingPageDependencies: waiting,
       }
     : {}),

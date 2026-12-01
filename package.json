@@ -19,7 +19,8 @@
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "robots-parser": "3.1.2"
+    "robots-parser": "3.1.2",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@types/node": "24.19.4",
