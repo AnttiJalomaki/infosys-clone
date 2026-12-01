@@ -3,7 +3,7 @@ Description=Archive public Beckhoff InfoSys documents and dependencies
 
 [Service]
 WorkingDirectory=%h/code/beckhoff/infosys-clone
-ExecStart=%h/.bun/bin/bun run mirror crawl
+ExecStart=%h/.bun/bin/bun run mirror watch
 Restart=on-failure
 RestartSec=60
 Nice=10

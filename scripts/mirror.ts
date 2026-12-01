@@ -162,7 +162,7 @@ function claim(delay: number, indexOnly: boolean) {
   });
 }
 
-async function crawl(indexOnly: boolean, limit: number) {
+async function crawl(indexOnly: boolean, limit: number, watch = false) {
   seed();
   const fullCrawl = !indexOnly && limit === Infinity;
   if (fullCrawl) await revisitAttachmentLinks();
@@ -170,14 +170,14 @@ async function crawl(indexOnly: boolean, limit: number) {
     count = 0;
   let downloadRules: Awaited<ReturnType<typeof rules>> | undefined;
   let nextIndexCheck = settingTime("sitemaps-checked") + day;
-  let checkBeforeExit = true;
+  let checkWhenIdle = true;
   while (count < limit) {
     if (Date.now() - robots.at > day) robots = await rules();
     if (fullCrawl && Date.now() >= nextIndexCheck) {
       try {
         console.log("Published sitemap", JSON.stringify(await updateIndex(robots)));
         nextIndexCheck = Date.now() + day;
-        checkBeforeExit = false;
+        checkWhenIdle = false;
       } catch (error) {
         console.error("Sitemap refresh:", String(error));
         nextIndexCheck = Math.max(Date.now() + 15 * 60_000, settingTime("crawl-backoff"));
@@ -189,14 +189,22 @@ async function crawl(indexOnly: boolean, limit: number) {
       continue;
     }
     if (!task.key) {
-      if (!fullCrawl || !checkBeforeExit) break;
-      console.log("Closing sitemap check", JSON.stringify(await updateIndex(robots)));
-      checkBeforeExit = false;
-      nextIndexCheck = Date.now() + day;
+      if (fullCrawl && checkWhenIdle) {
+        console.log(
+          watch ? "Idle sitemap check" : "Closing sitemap check",
+          JSON.stringify(await updateIndex(robots)),
+        );
+        checkWhenIdle = false;
+        nextIndexCheck = Date.now() + day;
+        continue;
+      }
+      if (!watch) break;
+      // Chrome can discover a dependency after the last queued GET finishes.
+      await wait(Math.min(30_000, Math.max(1000, nextIndexCheck - Date.now())));
       continue;
     }
     const { key, attempts, version } = task;
-    checkBeforeExit = true;
+    checkWhenIdle = true;
     try {
       const target = asSource(key);
       let policy = robots;
@@ -272,6 +280,10 @@ switch (command) {
   case "status":
     console.log(JSON.stringify(statistics(), null, 2));
     break;
+  case "watch":
+    if (arg) throw new Error("Expected watch without arguments");
+    await crawl(false, Infinity, true);
+    break;
   case "index":
   case "crawl": {
     if (arg && (arg !== "--limit" || !/^\d+$/.test(rest[0] || "")))
@@ -336,7 +348,7 @@ switch (command) {
   }
   default:
     console.error(
-      "bun run mirror index | crawl [--limit N] | status | check | reindex | import DIRECTORY | get /path ...",
+      "bun run mirror index | crawl [--limit N] | watch | status | check | reindex | import DIRECTORY | get /path ...",
     );
     process.exitCode = 2;
 }

@@ -29,6 +29,8 @@ Komento `bun run mirror index` tarkistaa koko osoitelistan uudelleen julkiselta 
 
 Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Niistä 300 233 johti HTML-sivuun ja 9 148 ladattavaan tiedostoon. Viiden sekunnin hakuvälillä sivukartan osoitteiden läpikäynti kestää vähintään noin 18 vuorokautta. Sivukartan ulkopuoliset valikot ja kuvat kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
 
+Tämän koneen latauspalvelu käyttää komentoa `bun run mirror watch`. Jonon tyhjennyttyä se odottaa Chromen myöhemmin löytämiä tiedostoja ja tarkistaa julkisen sivukartan edelleen kerran vuorokaudessa.
+
 Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
 
 Selain saa ladattavan tiedoston koon jo vastauksen otsakkeista. Esimerkiksi PDF- ja ZIP-tiedostoista voi pyytää osan tavuvälillä, jolloin keskeytyneen latauksen voi jatkaa samasta kohdasta.
