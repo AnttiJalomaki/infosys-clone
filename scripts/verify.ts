@@ -77,7 +77,16 @@ const browser = await chromium.launch({
   channel: "chrome",
   args: [
     ...(headless ? ["--enable-gpu"] : []),
-    ...(renderer === "rgb" ? ["--disable-yuv-image-decoding", "--disable-lcd-text"] : []),
+    // Two renders of the same official SVG can differ when Chrome reuses
+    // partially painted GPU tiles. Rasterize whole tiles on the CPU for both.
+    ...(renderer === "rgb"
+      ? [
+          "--disable-yuv-image-decoding",
+          "--disable-lcd-text",
+          "--disable-gpu-rasterization",
+          "--disable-partial-raster",
+        ]
+      : []),
   ],
   headless,
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
