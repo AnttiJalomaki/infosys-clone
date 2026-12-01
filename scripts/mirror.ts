@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import mime from "mime";
 import robotsParser from "robots-parser";
-import { db, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
+import { db, fileOf, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
 import { captureSearch } from "../src/mirror/search-snapshots";
 import { archive, getResource, readText, SourceError } from "../src/mirror/store";
 import { asSource, keyFor, source } from "../src/mirror/urls";
@@ -17,6 +18,8 @@ const seeds = [
   "/english.php",
   "/sitemap.xml",
   "/favicon.ico",
+  "/english/default.htm",
+  "/german/default.htm",
   "/english/content/button.htm",
   "/german/content/button.htm",
   "/english/menu/menu.php",
@@ -136,6 +139,33 @@ async function crawl(indexOnly: boolean, limit: number) {
 
 const [command, arg, ...rest] = process.argv.slice(2);
 switch (command) {
+  case "check": {
+    const blobs = db()
+      .prepare("SELECT digest, min(size) AS lo, max(size) AS hi FROM resources GROUP BY digest")
+      .all();
+    let errors = 0,
+      bytes = 0;
+    for (const blob of blobs) {
+      const digest = String(blob.digest);
+      const hash = createHash("sha256");
+      let size = 0;
+      try {
+        for await (const chunk of createReadStream(fileOf({ digest }))) {
+          hash.update(chunk);
+          size += chunk.length;
+        }
+        if (hash.digest("hex") !== digest || size !== Number(blob.lo) || size !== Number(blob.hi))
+          throw new Error("Stored length or SHA-256 differs");
+        bytes += size;
+      } catch (error) {
+        errors++;
+        console.error(digest, String(error));
+      }
+    }
+    console.log(JSON.stringify({ checkedBlobs: blobs.length, bytes, errors }));
+    if (errors) process.exitCode = 1;
+    break;
+  }
   case "status":
     console.log(JSON.stringify(statistics(), null, 2));
     break;
@@ -171,7 +201,7 @@ switch (command) {
   }
   default:
     console.error(
-      "bun run mirror index | crawl [--limit N] | status | import DIRECTORY | get /path ...",
+      "bun run mirror index | crawl [--limit N] | status | check | search en|de TERM [CONTROL ...] | import DIRECTORY | get /path ...",
     );
     process.exitCode = 2;
 }

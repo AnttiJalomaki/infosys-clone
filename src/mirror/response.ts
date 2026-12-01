@@ -83,7 +83,7 @@ export async function serve(request: Request) {
       return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
     const key = keyFor(url);
     const stored = lookup(key);
-    const nav = stored ? undefined : await navigation(url, offline);
+    const nav = !stored && offline ? await navigation(url, true) : undefined;
     if (nav !== undefined) return textResponse(localize(nav, "text/html", url.origin));
     const r = stored || (await getResource(key, offline));
     if (r.location && r.status >= 300 && r.status < 400) {

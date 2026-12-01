@@ -51,7 +51,18 @@ export function originalResponses(context: BrowserContext, mode: string) {
     }
     await context.route("**/*", async (route) => {
       const url = siteUrl(route.request().url());
-      if (!url) return route.abort("internetdisconnected");
+      if (!url) {
+        const request = route.request();
+        const external = new URL(request.url());
+        if (
+          external.hostname !== "statistics.beckhoff.com" &&
+          ["document", "image", "font", "stylesheet", "script", "media"].includes(
+            request.resourceType(),
+          )
+        )
+          trace(request.frame().page()).set(external.href, "");
+        return route.abort("internetdisconnected");
+      }
       const key = keyFor(url),
         page = route.request().frame().page();
       const resource = lookup(key);

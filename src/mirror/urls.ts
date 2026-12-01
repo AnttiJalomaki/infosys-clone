@@ -53,5 +53,6 @@ export function htmlEscape(text: string) {
 export function normalizedContent(value: string | null) {
   if (!value) return;
   const url = siteUrl(value, source + "/");
-  if (url?.pathname.startsWith("/content/")) return url.pathname;
+  if (url?.pathname.startsWith("/content/") && !url.search)
+    return url.pathname + new URL(value, source + "/").hash;
 }

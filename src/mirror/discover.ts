@@ -88,6 +88,7 @@ export function discover(key: string, type: string, body: string) {
     add("/" + language + "/menu/menu.php?content=../.." + base.pathname + "&id=&ancRel=1", 35);
     if (!title) return;
     $("script,style,noscript").remove();
+    $("p, li, h1, h2, h3, h4, div, td, th, br").after(" ");
     const contents = $("body").text().replace(/\s+/g, " ").trim();
     const sql = db();
     const old = sql.prepare("SELECT article_rowid FROM indexed_articles WHERE key=?").get(key);

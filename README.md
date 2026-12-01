@@ -25,7 +25,7 @@ bun run mirror crawl
 
 Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Viiden sekunnin hakuvälillä pelkkien artikkelien lataaminen kestää vähintään noin 18 vuorokautta. Valikot, kuvat ja liitteet kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
 
-Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
+Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
 
 ## Haku
 
@@ -45,10 +45,13 @@ Tarkistin avaa alkuperäisen osoitteen ja paikallisen osoitteen saman Chrome-ver
 ```sh
 bun run verify --warm --save / /index.htm /content/1033/tcinfosys3/index.html
 bun run verify --viewport=390x844 --save /
+bun run verify:flows --warm
 bun run verify --all --resume --headless --reference=archive --out=reports/corpus
 ```
 
 `--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Kuvien RGB-dekoodaus vakioidaan molemmille näkymille, sillä Chrome voi pyöristää JPEG-värit eri tavalla verkkosiirron ajoituksen mukaan. `--renderer=native` käyttää Chromen oletusdekoodausta. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
+
+`verify:flows` vertaa myös kansion avaamisen, artikkelin valinnan, kielenvaihdon ja hakutulosten sivutuksen julkiseen sivustoon.
 
 Kokoelman tarkistus toistaa Beckhoffin alkuperäiset HTTP-vastaukset Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se lisää puuttuvat lähdevastaukset latausjonoon. Raportin `passed`, `failed` ja `pending` erottavat vahvistetun tuloksen keskeneräisestä. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
 

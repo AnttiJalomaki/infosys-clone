@@ -7,7 +7,7 @@ import { compare, screenshot } from "./pixels";
 import { DatabaseSync } from "node:sqlite";
 import { db, lookup, statistics } from "../src/mirror/db";
 import { originalResponses, signature } from "./reference";
-import { source, siteUrl } from "../src/mirror/urls";
+import { menuPath, source, siteUrl } from "../src/mirror/urls";
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
@@ -48,7 +48,7 @@ const paths = all
           .prepare(
             `SELECT key FROM resources WHERE
   (key IN (SELECT key FROM sitemap) AND status BETWEEN 200 AND 399)
-  OR (key LIKE '/content/%' AND type LIKE '%html%' AND status=200) ORDER BY key`,
+  OR (type LIKE '%html%' AND status=200) ORDER BY key`,
           )
           .all()
           .map((row) => String(row.key)),
@@ -98,6 +98,10 @@ await cloneContext.route("**/*", async (route) => {
   return route.continue({ headers });
 });
 
+function embeddedFrame(pathname: string) {
+  if (menuPath.test(pathname)) return "frame_left";
+  if (/^\/(?:english|german)\/content\/button\.htm$/i.test(pathname)) return "frame_top_right";
+}
 async function ready(page: Page, address: string) {
   if (reference === "live" && renderer === "rgb") {
     const session = await page.context().newCDPSession(page);
@@ -109,8 +113,17 @@ async function ready(page: Page, address: string) {
       uploadThroughput: 2_000_000,
     });
   }
+  const target = new URL(address);
+  const name = embeddedFrame(target.pathname);
+  if (name) {
+    const home = target.pathname.startsWith("/german/") ? "/index.htm" : "/index_en.htm";
+    await page.goto(target.origin + home, { waitUntil: "networkidle" });
+    const pane = page.frame({ name });
+    if (!pane) throw new Error("Missing host frame " + name);
+    await pane.goto(address, { waitUntil: "commit" });
+  }
   try {
-    await page.goto(address, { waitUntil: "commit", timeout: 45_000 });
+    if (!name) await page.goto(address, { waitUntil: "commit", timeout: 45_000 });
   } catch (e) {
     if (!String(e).includes("ERR_ABORTED")) throw e;
   }
@@ -119,7 +132,9 @@ async function ready(page: Page, address: string) {
     page.frames().map((f) => f.evaluate(() => document.fonts.ready.then(() => undefined))),
   );
 }
-function content(page: Page) {
+function content(page: Page, key: string) {
+  const name = embeddedFrame(new URL(key, source).pathname);
+  if (name && page.frame({ name })) return page.frame({ name })!;
   return page.frames().find((frame) => frame.name() === "main") || page.mainFrame();
 }
 async function dimensions(frame: Frame) {
@@ -178,8 +193,8 @@ async function pagePair(key: string) {
     localErrors = watch(test, local);
   try {
     await Promise.all([ready(ref, source + key), ready(test, local + key)]);
-    const a = content(ref),
-      b = content(test);
+    const a = content(ref, key),
+      b = content(test, key);
     const [da, dbox, ta, tb] = await Promise.all([
       dimensions(a),
       dimensions(b),
@@ -254,10 +269,18 @@ async function pagePair(key: string) {
 }
 
 const code = createHash("sha256");
-for (const dir of ["src/mirror", "scripts"])
-  for (const name of (await readdir(dir)).sort()) {
-    if (name.endsWith(".ts")) code.update(await readFile(path.join(dir, name)));
+async function hashSources(dir: string) {
+  for (const name of (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  )) {
+    const absolute = path.join(dir, name.name);
+    if (name.isDirectory()) await hashSources(absolute);
+    else if (name.name.endsWith(".ts")) code.update(absolute).update(await readFile(absolute));
   }
+}
+await hashSources("src");
+await hashSources("scripts");
+code.update(await readFile("next.config.ts")).update(await readFile("package.json"));
 const fingerprint = code
   .update(await readFile("bun.lock"))
   .update(browser.version())
