@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { dataDir, db, lookup } from "../src/mirror/db";
 import { archive, SupersededSnapshot } from "../src/mirror/store";
 import {
-  articleKey,
+  publishedKey,
   fromWarc,
   fromWayback,
   isoTimestamp,
@@ -65,6 +65,10 @@ async function download(url: string, range?: [number, number], raw = false) {
     ) {
       await response.body.cancel();
       throw new Error("Archive returned the wrong byte range");
+    }
+    if (Number(response.headers.get("content-length")) > maxRecord) {
+      await response.body.cancel();
+      throw new Error("Archive response exceeds the record limit");
     }
     const chunks: Buffer[] = [];
     let length = 0;
@@ -131,7 +135,7 @@ async function commonCrawlIndex(collection: string): Promise<SnapshotRecord[]> {
       const separator = row.indexOf(" "),
         json = row.indexOf(" ", separator + 1);
       const item = JSON.parse(row.slice(json + 1));
-      if (item.status === "200" && item.mime === "text/html")
+      if (item.status === "200")
         records.push({
           url: item.url,
           timestamp: row.slice(separator + 1, json),
@@ -145,6 +149,40 @@ async function commonCrawlIndex(collection: string): Promise<SnapshotRecord[]> {
   return records;
 }
 
+async function publishedIndex(collection: string) {
+  try {
+    return await commonCrawlIndex(collection);
+  } catch (error) {
+    console.warn(
+      collection,
+      "compressed index unavailable, checking the CDX service:",
+      String(error),
+    );
+  }
+  const url = new URL("https://index.commoncrawl.org/" + collection + "-index");
+  url.search = new URLSearchParams({
+    url: "infosys.beckhoff.com/content/*",
+    output: "json",
+    filter: "status:200",
+    pageSize: "1",
+    showNumPages: "true",
+  }).toString();
+  const { pages } = JSON.parse((await download(url.href)).data.toString());
+  if (!Number.isSafeInteger(pages) || pages < 0) throw new Error("Invalid Common Crawl page count");
+  url.searchParams.delete("showNumPages");
+  const records: SnapshotRecord[] = [];
+  for (let page = 0; page < pages; page++) {
+    url.searchParams.set("page", String(page));
+    const body = (await download(url.href)).data.toString().trim();
+    for (const line of body.split("\n")) {
+      if (!line) continue;
+      const item = JSON.parse(line);
+      if (item.status === "200" && item.filename && publishedKey(item)) records.push(item);
+    }
+  }
+  return records;
+}
+
 async function cached(name: string, get: () => Promise<SnapshotRecord[]>, maxAge = Infinity) {
   const file = path.join(cache, name + ".json");
   try {
@@ -152,7 +190,8 @@ async function cached(name: string, get: () => Promise<SnapshotRecord[]>, maxAge
     if (Date.now() - saved.at < maxAge && Array.isArray(saved.records))
       return saved.records as SnapshotRecord[];
   } catch (error) {
-    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT")
+      throw error;
   }
   const records = await get(),
     temp = file + "." + randomUUID();
@@ -230,14 +269,14 @@ export async function collectPublicArchives() {
   async function collect(records: SnapshotRecord[], workers: number, label: string) {
     const candidates = new Map<string, SnapshotRecord[]>();
     for (const record of records) {
-      const key = articleKey(record),
+      const key = publishedKey(record),
         date = key && published.get(key);
       if (!key || !date || isoTimestamp(record.timestamp).slice(0, 10) <= date || lookup(key))
         continue;
       if (!candidates.has(key)) candidates.set(key, []);
       candidates.get(key)!.push(record);
     }
-    console.log(label, candidates.size, "eligible missing articles");
+    console.log(label, candidates.size, "eligible missing publications");
     const jobs = candidates.entries();
     const reasons = new Map<string, number>();
     await Promise.all(
@@ -322,7 +361,7 @@ export async function collectPublicArchives() {
       for (const { id } of collections) {
         if (!/^CC-MAIN-\d{4}-\d{2}$/.test(id) || id.slice(8, 12) < oldest) continue;
         await attempt(id, async () => {
-          await collect(await cached(id, () => commonCrawlIndex(id)), 4, id);
+          await collect(await cached("publications-" + id, () => publishedIndex(id)), 4, id);
         });
       }
     }),

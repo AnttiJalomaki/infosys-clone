@@ -15,7 +15,7 @@ export interface SnapshotRecord {
 export const maxRecord = 32 * 1024 * 1024;
 const limit = { maxOutputLength: maxRecord };
 
-export function articleKey(record: SnapshotRecord) {
+export function publishedKey(record: SnapshotRecord) {
   if (!/^[A-Z2-7]{32}$/.test(record.digest) || !/^\d{14}$/.test(record.timestamp)) return;
   if (!URL.canParse(record.url)) return;
   const url = new URL(record.url);
@@ -24,8 +24,8 @@ export function articleKey(record: SnapshotRecord) {
     url.username ||
     url.password ||
     url.hash ||
-    !/^\/content\/103[13]\/.+\.html?$/i.test(url.pathname) ||
-    (url.search && !/^\?id=\d*$/.test(url.search))
+    !/^\/content\/103[13]\/.+\.(?:html?|zip|pdf)$/i.test(url.pathname) ||
+    (url.search && (!/\.html?$/i.test(url.pathname) || !/^\?id=\d*$/.test(url.search)))
   )
     return;
   return keyFor(url);
@@ -71,7 +71,7 @@ function decodeContent(bytes: Buffer, encoding: string | null) {
 }
 
 // Keep the bytes after HTTP content decoding, exactly as the live collector does.
-function article(
+function publishedFile(
   record: SnapshotRecord,
   archiveUrl: string,
   lastmod: string,
@@ -87,12 +87,35 @@ function article(
     snapshotAt.slice(0, 10) <= lastmod
   )
     throw new Error("Publication date differs");
-  if (
-    !type ||
-    !/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type) ||
+  const key = publishedKey(record);
+  if (!key || !type) throw new Error("Missing publication path or media type");
+  const media = type.split(";", 1)[0].trim().toLowerCase();
+  if (/\.zip$/i.test(key)) {
+    const directory = bytes.subarray(Math.max(0, bytes.length - 65557));
+    const offset = directory.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+    if (
+      !["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(
+        media,
+      ) ||
+      !["504b0304", "504b0506"].includes(bytes.subarray(0, 4).toString("hex")) ||
+      offset < 0 ||
+      offset + 22 > directory.length ||
+      offset + 22 + directory.readUInt16LE(offset + 20) !== directory.length
+    )
+      throw new Error("Invalid ZIP attachment");
+  } else if (/\.pdf$/i.test(key)) {
+    if (
+      !["application/pdf", "application/octet-stream"].includes(media) ||
+      bytes.subarray(0, 5).toString() !== "%PDF-" ||
+      !bytes.subarray(-1024).includes("%%EOF")
+    )
+      throw new Error("Invalid PDF attachment");
+  } else if (
+    !["text/html", "application/xhtml+xml"].includes(media) ||
     !/<html\b/i.test(bytes.subarray(0, 8192).toString("latin1"))
-  )
+  ) {
     throw new Error("Snapshot is not a complete HTML article");
+  }
   const snapshot: PublicSnapshot = {
     sourceUrl: record.url,
     archiveUrl,
@@ -117,7 +140,7 @@ export function fromWayback(
   const decoded = decodeContent(wire, headers.get("content-encoding"));
   if (sha1Base32(wire) !== record.digest && sha1Base32(decoded) !== record.digest)
     throw new Error("Wayback payload digest differs");
-  return article(
+  return publishedFile(
     record,
     archiveUrl,
     lastmod,
@@ -173,7 +196,7 @@ export function fromWarc(
     sha1Base32(http.body) !== record.digest
   )
     throw new Error("WARC response or payload digest differs");
-  return article(
+  return publishedFile(
     record,
     archiveUrl,
     lastmod,

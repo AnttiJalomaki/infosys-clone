@@ -172,7 +172,10 @@ export function statistics() {
     storedPages: Number(counts.storedPages),
     storedDownloads: Number(counts.storedDownloads),
     pagesAwaitingSnapshotConfirmation: one(
-      "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL",
+      "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL AND (key LIKE '%.htm' OR key LIKE '%.html')",
+    ),
+    downloadsAwaitingSnapshotConfirmation: one(
+      "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL AND (key LIKE '%.zip' OR key LIKE '%.pdf')",
     ),
     sourceRedirects: Number(counts.redirects),
     unavailableSitemapUrls: Number(counts.unavailable),
