@@ -44,7 +44,7 @@ bun run verify:flows --warm
 bun run verify --all --resume --headless --reference=archive --out=reports/corpus
 ```
 
-`--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Kuvien RGB-dekoodaus vakioidaan molemmille näkymille, sillä Chrome voi pyöristää JPEG-värit eri tavalla verkkosiirron ajoituksen mukaan. `--renderer=native` käyttää Chromen oletusdekoodausta. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
+`--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Tarkistin käyttää molemmissa näkymissä samaa JPEG-dekoodausta ja harmaasävyistä tekstinpehmennystä. Chrome voi pyöristää valokuvan värin tai kirjaimen reunapikselin eri arvoon, kun sama lähdesivu ladataan verkosta ja toistetaan levyltä. `--renderer=native` käyttää Chromen tavallista piirtoa. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
 
 `verify:flows` vertaa kansion avaamista, artikkelin valintaa ja kielenvaihtoa julkiseen sivustoon. Hakusanalla TwinCAT se tarkistaa paikallisen tulosmäärän, sivutuksen ja artikkeliin siirtymisen ilman verkkoyhteyttä.
 

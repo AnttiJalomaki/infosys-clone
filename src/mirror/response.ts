@@ -29,7 +29,7 @@ export const textResponse = (body: string, type = "text/html", status = 200) =>
     },
   });
 
-function binary(r: Resource, request: Request) {
+function storedResponse(r: Resource, request: Request) {
   const headers = new Headers({
     "content-type": r.type,
     etag: '"' + r.digest + '"',
@@ -95,9 +95,12 @@ export async function serve(request: Request) {
         target.origin === source ? target.pathname + target.search + target.hash : target.href;
       return new Response(null, { status: r.status, headers: { location } });
     }
-    if (isText(r.type) && ![204, 304].includes(r.status))
-      return textResponse(localize(await readText(r), r.type, url.origin), r.type, r.status);
-    return binary(r, request);
+    if (isText(r.type) && ![204, 304].includes(r.status)) {
+      const original = await readText(r);
+      const rewritten = localize(original, r.type, url.origin);
+      if (rewritten !== original) return textResponse(rewritten, r.type, r.status);
+    }
+    return storedResponse(r, request);
   } catch (error) {
     if (error instanceof Missing) return textResponse(error.message, "text/plain", 503);
     console.error("[InfoSys]", error instanceof Error ? error.message : String(error));

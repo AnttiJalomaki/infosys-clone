@@ -83,7 +83,7 @@ const browser = await chromium.launch({
   channel: "chrome",
   args: [
     ...(headless ? ["--enable-gpu"] : []),
-    ...(renderer === "rgb" ? ["--disable-yuv-image-decoding"] : []),
+    ...(renderer === "rgb" ? ["--disable-yuv-image-decoding", "--disable-lcd-text"] : []),
   ],
   headless,
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
@@ -333,6 +333,7 @@ let pass = 0,
   waiting = 0;
 try {
   for (const key of paths) {
+    if (!browser.isConnected()) throw new Error("Chrome closed before the audit finished");
     const row = resumed && prior.get(suite, key);
     if (row && row.passed) {
       const refs = JSON.parse(String(row.sources)) as Record<string, string>;
@@ -352,6 +353,7 @@ try {
         ? await attachmentPair(key, local, reference, warm)
         : await pagePair(key);
     } catch (error) {
+      if (!browser.isConnected()) throw error;
       item = { key, passed: false, error: String(error) };
     }
     const { sources, ...publicItem } = item;
