@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -34,6 +34,48 @@ test("an isolated offline archive", async (t) => {
   });
   const request = (url: string, options?: RequestInit) => serve(new Request(local + url, options));
   const check = (key: string) => responsePair(key, local, "archive", false);
+
+  await t.test("the file endpoint releases a download when its HTTP client has already left", async () => {
+    const { default: siteFile } = await import("../src/pages/api/site-file");
+    const key = "/connection.bin";
+    await archive(key, Readable.from(["0123456789"]), "application/octet-stream");
+    const accepted = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const server = createServer(async (req, res) => {
+      const abandoned = req.headers["x-test-client"] === "closed";
+      if (abandoned) {
+        accepted.resolve();
+        await new Promise<void>((ready) => res.once("close", ready));
+      }
+      try {
+        await siteFile(
+          req as Parameters<typeof siteFile>[0],
+          res as Parameters<typeof siteFile>[1],
+        );
+        if (abandoned) closed.resolve();
+      } catch (error) {
+        closed.reject(error);
+        res.destroy();
+      }
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = "http://127.0.0.1:" + address.port + key;
+    try {
+      const sample = await previousFetch(url, { headers: { range: "bytes=3-5" } });
+      assert.equal(sample.status, 206);
+      assert.equal(await sample.text(), "345");
+      const client = get(url, { headers: { "x-test-client": "closed" } });
+      client.on("error", () => {});
+      await accepted.promise;
+      client.destroy();
+      await closed.promise;
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 
   await t.test("a progressing download can outlive its timeout and a stalled one stays unpublished", async () => {
     const { fetchResource, readText } = await import("../src/mirror/store");

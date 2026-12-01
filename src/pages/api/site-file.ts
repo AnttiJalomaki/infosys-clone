@@ -1,4 +1,4 @@
-import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { serve } from "../../mirror/response";
 
@@ -21,13 +21,17 @@ export default async function siteFile(req: NextApiRequest, res: NextApiResponse
   const response = await serve(
     new Request("http://127.0.0.1" + req.url, { method: req.method, headers }),
   );
+  if (res.destroyed) {
+    await response.body?.cancel();
+    return;
+  }
   response.headers.forEach((value, name) => res.setHeader(name, value));
   const cache = response.headers.get("cache-control");
   res.setHeader("Cache-Control", cache ? cache + ", no-transform" : "no-transform");
   res.statusCode = response.status;
   if (req.method === "HEAD" || !response.body) return res.end();
   try {
-    await response.body.pipeTo(Writable.toWeb(res));
+    await pipeline(response.body, res);
   } catch (error) {
     // Seeking a video or cancelling a download closes the current byte range.
     if (
