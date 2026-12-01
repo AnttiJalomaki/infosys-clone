@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
+import ts from "typescript";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type Frame, type Page } from "playwright-core";
 import { compare, screenshot } from "./pixels";
@@ -454,8 +456,23 @@ async function hashSources(dir: string, includeAssets = false) {
       code.update(absolute).update(await readFile(absolute));
   }
 }
+// Source captures have their own digest receipts. Changes to a collector which
+// is never loaded by the comparison must not invalidate every Chrome result.
+const checkedModules = new Set<string>();
+async function hashChecker(file: string) {
+  if (checkedModules.has(file)) return;
+  checkedModules.add(file);
+  const body = await readFile(file);
+  code.update(file).update(body);
+  const resolve = createRequire(path.resolve(file)).resolve;
+  for (const { fileName } of ts.preProcessFile(body.toString(), true, true).importedFiles) {
+    if (!fileName.startsWith(".")) continue;
+    const child = path.relative(process.cwd(), resolve(fileName));
+    if (child.startsWith("scripts" + path.sep)) await hashChecker(child);
+  }
+}
 await hashSources("src");
-await hashSources("scripts");
+await hashChecker(path.join("scripts", "verify.ts"));
 await hashSources("public/search-ui", true);
 code.update(await readFile("next.config.ts")).update(await readFile("package.json"));
 const fingerprint = code
