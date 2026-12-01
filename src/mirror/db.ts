@@ -130,6 +130,17 @@ export function queueWriter() {
     ON CONFLICT(key) DO UPDATE SET priority=excluded.priority WHERE excluded.priority<queue.priority`);
 }
 
+export const crawlLeaseMs = 150_000;
+
+export function renewCrawlLease(key: string, previous: number, version?: string) {
+  const next = Date.now() + crawlLeaseMs;
+  const result = db()
+    .prepare(`UPDATE queue SET available=? WHERE key=? AND available=?
+      AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`)
+    .run(next, key, previous, version ?? null);
+  return result.changes ? next : previous;
+}
+
 export function statistics() {
   const one = (query: string) => Number(db().prepare(query).get()?.n ?? 0);
   const checkedAt = db()

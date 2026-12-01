@@ -170,7 +170,9 @@ export async function getResource(
   return job;
 }
 
-export async function requestSource(key: string) {
+const sourceIdleTimeout = 90_000;
+
+export async function requestSource(key: string, signal = AbortSignal.timeout(sourceIdleTimeout)) {
   if (process.env.INFOSYS_OFFLINE === "1") throw new Missing("The archive is offline: " + key);
   const url = asSource(key);
   if (url.pathname.toLowerCase() === "/search/solrproxy.aspx")
@@ -181,7 +183,7 @@ export async function requestSource(key: string) {
   const response = await fetch(target, {
     redirect: "manual",
     cache: "no-store",
-    signal: AbortSignal.timeout(90_000),
+    signal,
     headers: {
       "user-agent": "InfoSys-LocalMirror/0.1 (+https://github.com/AnttiJalomaki/infosys-clone)",
     },
@@ -201,20 +203,42 @@ export async function requestSource(key: string) {
   return response;
 }
 
-async function fetchResource(key: string, version?: string) {
+export async function fetchResource(key: string, version?: string, idleTimeout = sourceIdleTimeout) {
   const observedRevision = version ? undefined : sourceRevision(key);
-  const response = await requestSource(key);
-  const { status, headers } = response;
-  const stream = response.body
-    ? Readable.from(response.body as unknown as AsyncIterable<Uint8Array>)
-    : Readable.from([]);
-  return archive(
-    key,
-    stream,
-    headers.get("content-type") || "application/octet-stream",
-    status,
-    headers.get("location"),
-    version,
-    observedRevision,
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The source stopped sending data", "TimeoutError")),
+    idleTimeout,
   );
+  try {
+    const response = await requestSource(key, controller.signal);
+    const { headers, status } = response;
+    timer.refresh();
+    async function* chunks() {
+      if (!response.body) return;
+      const length = headers.get("content-length");
+      const encoding = headers.get("content-encoding");
+      let received = 0;
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        timer.refresh();
+        received += chunk.length;
+        yield chunk;
+      }
+      controller.signal.throwIfAborted();
+      clearTimeout(timer);
+      if ((!encoding || encoding === "identity") && length !== null && Number(length) !== received)
+        throw new Error("Incomplete source response for " + key);
+    }
+    return await archive(
+      key,
+      Readable.from(chunks()),
+      headers.get("content-type") || "application/octet-stream",
+      status,
+      headers.get("location"),
+      version,
+      observedRevision,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -20,6 +20,8 @@ Beckhoff julkaisee TwinCAT 2:n ohjeita myös CHM-paketteina. Kummankin kielen Ar
 
 Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
+Suuri liite tallentuu levylle osissa. Lataaja odottaa seuraavaa dataa 90 sekuntia ja pitää tiedoston varattuna koko siirron ajan. Tiedosto tulee paikallisesti ladattavaksi, kun siirto on valmistunut. Esimerkiksi TwinCATin pikaohjeessa on linkki 2,20 gigatavun InfoSys-asennuspakettiin. [Pikaohjeen lataussivu](https://infosys.beckhoff.com/content/1033/tcquickstart/5281649931.html)
+
 Artikkelin ja kansiokuvakkeen osoitteet voivat avata saman valikkopuun. Paikallinen palvelin löytää tallennetusta puusta Beckhoffin merkitsemän solmun ja säilyttää kansion korostuksen ja vierityskohdan. Näin tallennetun kansion voi avata myös ilman verkkoyhteyttä. Verkkokäytössä lataaja tarkistaa erikseen myös selaimessa avatun osoitteen alkuperäisen vastauksen.
 
 Sama käsikirja voi esiintyä useassa valikon haarassa. Lataaja lukee haarojen tunnukset Beckhoffin omista artikkelilinkeistä ja tallentaa kunkin lisähaaran alkuperäisen valikon. Kun avaat tallennetun linkin, sen tunnus määrää paikallisessa näkymässä avautuvan haaran.

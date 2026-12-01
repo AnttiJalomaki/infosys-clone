@@ -6,11 +6,13 @@ import { setTimeout as wait } from "node:timers/promises";
 import mime from "mime";
 import robotsParser from "robots-parser";
 import {
+  crawlLeaseMs,
   db,
   fileOf,
   finishCapture,
   lookup,
   queueWriter,
+  renewCrawlLease,
   statistics,
   transaction,
 } from "../src/mirror/db";
@@ -150,13 +152,15 @@ function claim(delay: number, indexOnly: boolean) {
       const row = sql.prepare(`SELECT min(available) AS at FROM queue WHERE 1=1 ${scope}`).get();
       return row?.at ? { wait: Math.min(60_000, Math.max(100, Number(row.at) - now)) } : {};
     }
-    sql.prepare("UPDATE queue SET available=? WHERE key=?").run(now + 150_000, next.key);
+    const leaseUntil = now + crawlLeaseMs;
+    sql.prepare("UPDATE queue SET available=? WHERE key=?").run(leaseUntil, next.key);
     setTime("crawl-next", now + delay);
     const version = sql
       .prepare("SELECT version FROM revalidations WHERE key=?")
       .get(next.key)?.version;
     return {
       key: String(next.key),
+      leaseUntil,
       attempts: Number(next.attempts),
       version: version ? String(version) : undefined,
     };
@@ -208,6 +212,14 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
       continue;
     }
     const { key, attempts, version } = task;
+    let lease = task.leaseUntil;
+    const heartbeat = setInterval(() => {
+      try {
+        lease = renewCrawlLease(key, lease, version);
+      } catch (error) {
+        console.error("Could not renew the capture lease for", key, String(error));
+      }
+    }, crawlLeaseMs / 3);
     checkWhenIdle = true;
     try {
       const target = asSource(key);
@@ -241,12 +253,14 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
       );
       db()
         .prepare(
-          `UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=?
+          `UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=? AND available=?
           AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`,
         )
-        .run(Date.now() + seconds * 1000, String(error), key, version ?? null);
+        .run(Date.now() + seconds * 1000, String(error), key, lease, version ?? null);
       sourceBackoff(error, seconds);
       console.error(String(error));
+    } finally {
+      clearInterval(heartbeat);
     }
     count++;
   }

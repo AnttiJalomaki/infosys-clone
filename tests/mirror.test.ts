@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -33,6 +34,59 @@ test("an isolated offline archive", async (t) => {
   });
   const request = (url: string, options?: RequestInit) => serve(new Request(local + url, options));
   const check = (key: string) => responsePair(key, local, "archive", false);
+
+  await t.test("a progressing download can outlive its timeout and a stalled one stays unpublished", async () => {
+    const { fetchResource, readText } = await import("../src/mirror/store");
+    const server = createServer((req, res) => {
+      res.setHeader("content-type", "application/octet-stream");
+      res.write("a");
+      if (req.url === "/stall.bin") return;
+      let chunks = 0;
+      const interval = setInterval(() => {
+        res.write("b");
+        if (++chunks === 8) res.end();
+      }, 30);
+      res.on("close", () => clearInterval(interval));
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    globalThis.fetch = (input, init) =>
+      previousFetch("http://127.0.0.1:" + address.port + new URL(String(input)).pathname, init);
+    try {
+      const complete = await fetchResource("/progress.bin", undefined, 120);
+      assert.equal(await readText(complete), "abbbbbbbb");
+      const previous = await archive("/stall.bin", Readable.from(["older"]), "application/octet-stream");
+      await assert.rejects(fetchResource("/stall.bin", undefined, 120));
+      assert.equal(lookup("/stall.bin")?.digest, previous.digest);
+      globalThis.fetch = async () => new Response("short", { headers: { "content-length": "500" } });
+      await assert.rejects(fetchResource("/truncated.bin"), /Incomplete source/);
+      assert.equal(lookup("/truncated.bin"), undefined);
+      assert.deepEqual(await readdir(path.join(directory, "tmp")), []);
+    } finally {
+      globalThis.fetch = loopback;
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  await t.test("a large capture renews only its current queue lease and revision", async () => {
+    const { queueRevision, renewCrawlLease } = await import("../src/mirror/db");
+    const key = "/leased.bin";
+    const first = Date.now() + 10_000;
+    db().prepare("INSERT INTO queue(key,priority,available) VALUES(?,6,?)").run(key, first);
+    const current = () => db().prepare("SELECT available FROM queue WHERE key=?").get(key)?.available;
+    const renewed = renewCrawlLease(key, first);
+    assert.ok(renewed > first);
+    assert.equal(current(), renewed);
+    renewCrawlLease(key, first);
+    assert.equal(current(), renewed);
+    queueRevision(key, "2", 6);
+    db().prepare("UPDATE queue SET available=? WHERE key=?").run(first, key);
+    renewCrawlLease(key, first, "1");
+    assert.equal(current(), first);
+    assert.ok(renewCrawlLease(key, first, "2") > first);
+  });
 
   await t.test("the first search and suggestions use only available documents", async () => {
     for (const [language, heading] of [
