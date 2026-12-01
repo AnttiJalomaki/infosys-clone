@@ -3,15 +3,28 @@ import {
   db,
   finishCapture,
   queueRevision,
+  queueWriter,
   recordResource,
   transaction,
   type Resource,
 } from "../src/mirror/db";
-import { parseSitemap } from "../src/mirror/sitemap";
+import { parseSitemap, sitemapPagePriority } from "../src/mirror/sitemap";
 import { queuePublishedNews } from "./feeds";
 import { decode, storeBlob } from "../src/mirror/store";
 
 type Capture = Omit<Resource, "captured">;
+
+// Make the published manuals accessible before draining a single manual's article links.
+// Also promote covers that older collectors already placed in the queue.
+export function queueManualStartPages() {
+  const enqueue = queueWriter();
+  const candidates = db().prepare("SELECT key FROM sitemap WHERE key GLOB '/content/*/index.htm*'");
+  for (const row of candidates.all()) {
+    const key = String(row.key);
+    const priority = sitemapPagePriority(key);
+    if (priority < 50) enqueue.run(key, priority, key);
+  }
+}
 
 export async function refreshSitemaps(read: (key: string) => Promise<Response>) {
   const sql = db();
@@ -90,6 +103,7 @@ export async function refreshSitemaps(read: (key: string) => Promise<Response>) 
         ON CONFLICT(key) DO UPDATE SET priority=excluded.priority
           WHERE queue.priority>excluded.priority`);
     }
+    queueManualStartPages();
     sql.exec("DROP TABLE sitemap_changes; DROP TABLE next_sitemap");
     queuePublishedNews(version);
     for (const map of maps.values()) {

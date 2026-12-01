@@ -23,7 +23,7 @@ import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
 import { indexCapturedMenus } from "../src/mirror/menu";
 import { revisitAttachmentLinks } from "./attachments";
 import { revisitPublishedNews } from "./feeds";
-import { refreshSitemaps } from "./sitemaps";
+import { queueManualStartPages, refreshSitemaps } from "./sitemaps";
 
 const seeds = [
   "/",
@@ -46,6 +46,7 @@ function seed() {
   transaction(() => {
     const enqueue = queueWriter();
     for (const key of seeds) enqueue.run(key, 0, key);
+    queueManualStartPages();
   });
 }
 

@@ -3,7 +3,7 @@ import { load } from "cheerio";
 import { db, queueRevision, queueWriter } from "./db";
 import { newsLinkPriority, newsPages, rssReferences } from "./feeds";
 import { cssReferences, markupReferences } from "./links";
-import { parseSitemap } from "./sitemap";
+import { parseSitemap, sitemapPagePriority } from "./sitemap";
 import { articleMenuKey, menuLinks, recordMenuLinks } from "./menu";
 import { asSource, attachment, feedEncoding, keyFor, menuPath, siteUrl, source } from "./urls";
 
@@ -66,7 +66,7 @@ export function discover(
     const sitemap = parseSitemap(key, body);
     for (const entry of sitemap.entries) {
       if (!sitemap.index) page.run(entry.key, entry.lastmod);
-      add(entry.key, sitemap.index ? 0 : 50);
+      add(entry.key, sitemap.index ? 0 : sitemapPagePriority(entry.key));
     }
     return;
   }

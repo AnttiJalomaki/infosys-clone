@@ -545,13 +545,14 @@ test("an isolated offline archive", async (t) => {
   await t.test(
     "publish a complete sitemap revision and keep good captures until replacement",
     async () => {
-      const { refreshSitemaps } = await import("../scripts/sitemaps");
+      const { queueManualStartPages, refreshSitemaps } = await import("../scripts/sitemaps");
       const { getResource, readText } = await import("../src/mirror/store");
       const article = "/content/1033/revision/article.html";
+      const cover = "/content/1031/revision/index.htm";
       const retired = "/content/1033/revision/retired.html";
-      const uncaptured = "/content/1033/revision/uncaptured.html";
+      const uncaptured = "/content/1033/revision/supplement/index.html";
       const linked = "/content/1033/revision/linked.html";
-      const added = "/content/1033/revision/new.html";
+      const added = "/content/1033/new-manual/index.html";
       const image = "/revision/picture.svg";
       const asset = "/revision/style.css";
       const icon = "/revision/icon.png";
@@ -586,16 +587,19 @@ test("an isolated offline archive", async (t) => {
         };
       const initial: [string, string][] = [
         [article, "2026-01-01"],
+        [cover, "2026-01-01"],
         [retired, "2026-01-01"],
         [uncaptured, "2026-01-01"],
       ];
       const changed: [string, string][] = [
         [article, "2026-02-01"],
+        [cover, "2026-01-01"],
         [added, "2026-02-01"],
         [linked, "2026-02-01"],
       ];
       const current: [string, string][] = [
         [article, "2026-03-01"],
+        [cover, "2026-01-01"],
         [added, "2026-02-01"],
         [linked, "2026-02-01"],
       ];
@@ -613,6 +617,21 @@ test("an isolated offline archive", async (t) => {
       ) => archive(key, Readable.from([text]), type, status, null, version);
       await refreshSitemaps(snapshot(initial));
       assert.equal(priority(uncaptured), 50);
+      assert.equal(priority(cover), 26);
+      sql.prepare(
+        "UPDATE queue SET priority=50,attempts=2,available=1,error='retry' WHERE key=?",
+      ).run(cover);
+      queueManualStartPages();
+      assert.deepEqual(
+        { ...sql.prepare("SELECT priority,attempts,available,error FROM queue WHERE key=?").get(cover) },
+        { priority: 26, attempts: 2, available: 1, error: "retry" },
+      );
+      sql.prepare("UPDATE queue SET priority=6 WHERE key=?").run(cover);
+      queueManualStartPages();
+      assert.equal(priority(cover), 6);
+      await capture(cover, "<title>Manual</title>");
+      queueManualStartPages();
+      assert.equal(priority(cover), undefined);
       sql.prepare(
         "INSERT INTO queue(key,priority,attempts,available,error) VALUES(?,6,2,1,'retry')",
       ).run(linked);
@@ -633,12 +652,12 @@ test("an isolated offline archive", async (t) => {
           .prepare("SELECT key FROM sitemap ORDER BY key")
           .all()
           .map((row) => row.key),
-        [article, retired, uncaptured],
+        [cover, article, retired, uncaptured],
       );
       assert.equal(pending(article), undefined);
       assert.deepEqual(await refreshSitemaps(snapshot(changed)), {
         maps: 3,
-        urls: 3,
+        urls: 4,
         added: 2,
         changed: 1,
         unlisted: 2,
@@ -714,7 +733,7 @@ test("an isolated offline archive", async (t) => {
       const stable = await refreshSitemaps(snapshot(current));
       release();
       assert.deepEqual(await slower, { superseded: true, maps: 3 });
-      assert.deepEqual(stable, { maps: 3, urls: 3, added: 0, changed: 0, unlisted: 0 });
+      assert.deepEqual(stable, { maps: 3, urls: 4, added: 0, changed: 0, unlisted: 0 });
       assert.equal(pending(article), undefined);
       assert.equal(await readText(lookup(article)!), fresh);
     },

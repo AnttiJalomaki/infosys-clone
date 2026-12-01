@@ -3,6 +3,10 @@ import { asSource, keyFor, siteUrl, source } from "./urls";
 
 type Entry = { key: string; lastmod: string | null };
 
+export function sitemapPagePriority(key: string) {
+  return /^\/content\/103[13]\/[^/?#]+\/index\.html?$/.test(key) ? 26 : 50;
+}
+
 export function parseSitemap(key: string, xml: string) {
   const entries: Entry[] = [];
   const base = asSource(key);
