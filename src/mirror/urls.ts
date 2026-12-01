@@ -1,21 +1,47 @@
 export const source = "https://infosys.beckhoff.com";
+export const downloadSource = "https://download.beckhoff.com";
+export const downloadMount = "/_beckhoff-downloads";
 export const menuPath = /^\/(english|german)\/menu\/menu\.php$/i;
 export const wrapperPath = /^\/(english|index)\.php$/i;
 export const searchPage = "/search/default.aspx";
 export const documentPath = /(?:\/|\.html?|\.php|\.aspx?)$/i;
+const downloadTypes = /\.(?:zip|t[spn]zip|pdf|exe|xlsx?|mp4)$/i;
+
+export function attachment(url: URL) {
+  if (url.origin === downloadSource)
+    return (
+      /^\/download\/.+\.[a-z0-9]{1,12}$/i.test(url.pathname) && !documentPath.test(url.pathname)
+    );
+  return downloadTypes.test(url.pathname);
+}
+
+export function localPath(url: URL) {
+  return (
+    (url.hostname === "download.beckhoff.com" ? downloadMount : "") +
+    url.pathname +
+    url.search +
+    url.hash
+  );
+}
 
 export function siteUrl(value: string, base: string | URL = source): URL | undefined {
   try {
     const url = new URL(value, base);
-    if (
-      !["http:", "https:"].includes(url.protocol) ||
-      url.hostname !== "infosys.beckhoff.com" ||
-      url.port ||
-      url.username ||
-      url.password
-    )
+    if (!["http:", "https:"].includes(url.protocol) || url.port || url.username || url.password)
       return;
     url.protocol = "https:";
+    // Both legacy InfoSys hosts redirect to the same path on the current host.
+    if (url.hostname === "infosys.beckhoff.de" || url.hostname === "bkinfosys.beckhoff.com")
+      url.hostname = "infosys.beckhoff.com";
+    if (url.origin === source && url.pathname.startsWith(downloadMount + "/")) {
+      url.hostname = "download.beckhoff.com";
+      url.pathname = url.pathname.slice(downloadMount.length);
+    }
+    if (
+      url.origin !== source &&
+      !(url.origin === downloadSource && (url.pathname === "/robots.txt" || attachment(url)))
+    )
+      return;
     url.hash = "";
     return url;
   } catch {
@@ -26,6 +52,8 @@ export function siteUrl(value: string, base: string | URL = source): URL | undef
 // Static IIS documents use ?id= to tell the menu which occurrence to select.
 // The browser keeps it in its address. All occurrences share the same file.
 export function keyFor(url: URL): string {
+  if (url.origin === downloadSource) return downloadMount + url.pathname + url.search;
+  if (url.pathname.startsWith(downloadMount + "/")) return url.pathname + url.search;
   const params = new URLSearchParams(url.search);
   if (url.pathname.toLowerCase() === searchPage)
     return searchPage + "?lg=" + (params.get("lg") === "de" ? "de" : "en");

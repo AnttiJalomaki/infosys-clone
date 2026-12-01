@@ -1,5 +1,5 @@
 import { SaxesParser } from "saxes";
-import { asSource, keyFor, siteUrl } from "./urls";
+import { asSource, keyFor, siteUrl, source } from "./urls";
 
 type Entry = { key: string; lastmod: string | null };
 
@@ -49,7 +49,8 @@ export function parseSitemap(key: string, xml: string) {
     if (depth === 2 && inEntry) {
       const location = loc?.trim();
       const url = location && siteUrl(location, base);
-      if (!url) throw new Error("Invalid sitemap location in " + key + ": " + loc);
+      if (!url || url.origin !== source)
+        throw new Error("Invalid sitemap location in " + key + ": " + loc);
       entries.push({ key: keyFor(url), lastmod: lastmod.trim() || null });
       inEntry = false;
     }

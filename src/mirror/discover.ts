@@ -2,7 +2,7 @@ import { indexHtml } from "./search-index";
 import { load } from "cheerio";
 import { db, queueRevision, queueWriter } from "./db";
 import { parseSitemap } from "./sitemap";
-import { asSource, keyFor, menuPath, siteUrl } from "./urls";
+import { asSource, attachment, keyFor, menuPath, siteUrl, source } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
 // translated article exists. The published sitemap supplies that check offline.
@@ -15,9 +15,20 @@ export function queuePublishedTranslation(key: string) {
 }
 
 // Smaller priorities hydrate the dependencies needed to display the active section first.
-export function discover(key: string, type: string, body: string, status = 200, version?: string) {
+export function discover(
+  key: string,
+  type: string,
+  body: string,
+  status = 200,
+  { version, linksOnly = false }: { version?: string; linksOnly?: boolean } = {},
+) {
   const base = asSource(key);
   const enqueue = queueWriter();
+  function queue(target: string, priority: number) {
+    if (target === key) return;
+    if (version && priority <= 6) queueRevision(target, version, priority);
+    else enqueue.run(target, priority, target);
+  }
   function add(value: string | undefined, priority: number) {
     if (!value || value.startsWith("#")) return;
     const url = siteUrl(value, base);
@@ -27,9 +38,18 @@ export function discover(key: string, type: string, body: string, status = 200, 
       if (id && /^\d+$/.test(id)) url.search = "?id=" + id;
     }
     const target = keyFor(url);
-    if (target === key) return;
-    if (version && priority <= 6) queueRevision(target, version, priority);
-    else enqueue.run(target, priority, target);
+    queue(target, priority);
+    if (url.origin === source && attachment(url)) {
+      // Some articles link to Resources/ where the sitemap lists resources/.
+      // Fetch both spellings: only the publisher can establish their content.
+      const spellings = db()
+        .prepare(
+          "SELECT key FROM sitemap WHERE key=? COLLATE NOCASE AND key<>? " +
+            "AND key NOT GLOB '*.htm' AND key NOT GLOB '*.html'",
+        )
+        .all(target, target);
+      for (const row of spellings) queue(String(row.key), priority);
+    }
   }
   function cssReferences(css: string) {
     const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -73,7 +93,10 @@ export function discover(key: string, type: string, body: string, status = 200, 
       const value = node.attr(attr);
       if (!value || value.startsWith("#")) continue;
       const url = siteUrl(value, documentUrl);
-      if (url) add(url.href, tag === "a" || tag === "area" ? 30 : 1);
+      if (url) {
+        const linked = tag === "a" || tag === "area";
+        add(url.href, linked ? (attachment(url) ? 6 : 30) : 1);
+      }
     }
     for (const part of (node.attr("srcset") || "").split(",")) add(part.trim().split(/\s+/)[0], 1);
   }
@@ -111,7 +134,7 @@ export function discover(key: string, type: string, body: string, status = 200, 
       ancRel: "1",
     });
     add("/" + language + "/menu/menu.php?" + menu, opensFrames ? 6 : 35);
-    if (status === 200) {
+    if (status === 200 && !linksOnly) {
       indexHtml(key, $);
       queuePublishedTranslation(key);
     }

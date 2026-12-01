@@ -20,6 +20,8 @@ export function db() {
       size INTEGER NOT NULL, location TEXT, captured TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS sitemap (key TEXT PRIMARY KEY, lastmod TEXT);
+    CREATE INDEX IF NOT EXISTS sitemap_file_spelling ON sitemap(key COLLATE NOCASE)
+      WHERE key NOT GLOB '*.htm' AND key NOT GLOB '*.html';
     CREATE TABLE IF NOT EXISTS revalidations (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS queue (

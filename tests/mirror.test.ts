@@ -135,6 +135,103 @@ test("an isolated offline archive", async (t) => {
   });
 
   await t.test(
+    "published file links open locally with the original bytes and anchors",
+    async () => {
+      const { revisitAttachmentLinks } = await import("../scripts/attachments");
+      const { asSource, downloadMount, downloadSource, keyFor, siteUrl } =
+        await import("../src/mirror/urls");
+      const { getResource } = await import("../src/mirror/store");
+      const { parseSitemap } = await import("../src/mirror/sitemap");
+      const article = "/content/1033/files/instructions.html";
+      const path = "/download/Document/Ex notes (EN).pdf";
+      const query = "?b=a%2Bb&a=1";
+      const file = downloadSource + path + query + "#page=3";
+      const key = downloadMount + new URL(file).pathname + query;
+      const directory = downloadSource + "/download/Software/";
+      const unrelated = "https://www.beckhoff.com/en-en/products/";
+      const alias = "https://infosys.beckhoff.de/content/1031/example/wiring.html#plan";
+      const sample = "/content/1033/files/Samples/code.tpzip";
+      const published = sample.toLowerCase();
+      db().prepare("INSERT INTO sitemap(key) VALUES(?)").run(published);
+      await archive(
+        article,
+        Readable.from([
+          "<title>Files</title><p>" +
+            file.replaceAll("&", "&amp;") +
+            "</p>" +
+            [file, directory, unrelated, alias, sample]
+              .map((url) => '<a href="' + url.replaceAll("&", "&amp;") + '">Open</a>')
+              .join(""),
+        ]),
+        "text/html",
+      );
+      const queue = db().prepare("SELECT priority FROM queue WHERE key=?");
+      assert.equal(queue.get(key)?.priority, 6);
+      assert.equal(queue.get(sample)?.priority, 6);
+      assert.equal(queue.get(published)?.priority, 6);
+      assert.equal(queue.get("/content/1031/example/wiring.html")?.priority, 30);
+      const indexed = db().prepare("SELECT article_rowid FROM indexed_articles WHERE key=?");
+      const originalRow = indexed.get(article)?.article_rowid;
+      db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      await revisitAttachmentLinks();
+      assert.equal(queue.get(key)?.priority, 6);
+      assert.equal(indexed.get(article)?.article_rowid, originalRow);
+      const $ = load(await (await request(article)).text());
+      const links = $("a")
+        .map((_, a) => $(a).attr("href"))
+        .get();
+      assert.equal(new URL(links[0]).href, local + key + "#page=3");
+      assert.deepEqual(links.slice(1), [
+        directory,
+        unrelated,
+        local + "/content/1031/example/wiring.html#plan",
+        sample,
+      ]);
+      assert.equal($("p").text(), file);
+      assert.equal(siteUrl(directory), undefined);
+      assert.equal(siteUrl("https://download.beckhoff.com.evil.invalid" + path), undefined);
+      assert.equal(siteUrl("https://download.beckhoff.com/private/file.pdf"), undefined);
+      assert.equal(siteUrl("https://user@download.beckhoff.com" + path), undefined);
+      assert.equal((await request(downloadMount + "/download/Software/")).status, 404);
+      assert.throws(() =>
+        parseSitemap(
+          "/sitemap.xml",
+          "<urlset><url><loc>" + downloadSource + "/download/a.pdf</loc></url></urlset>",
+        ),
+      );
+      assert.equal(keyFor(asSource(key)), key);
+      const bytes = Buffer.from("%PDF-1.7\nOriginal bytes\n%%EOF");
+      const targets: string[] = [];
+      globalThis.fetch = async (target) => {
+        targets.push(String(target));
+        return new Response(bytes, { headers: { "content-type": "application/pdf" } });
+      };
+      try {
+        await getResource(key);
+      } finally {
+        globalThis.fetch = loopback;
+      }
+      assert.deepEqual(targets, [new URL(file).href.split("#")[0]]);
+      const range = await request(key, {
+        headers: { range: "bytes=0-4", "x-infosys-offline": "1" },
+      });
+      assert.equal(range.status, 206);
+      assert.equal(await range.text(), "%PDF-");
+      assert.equal(rendersAsPage(key, lookup(key)), false);
+      assert.ok((await check(key)).passed);
+      await archive(sample, Readable.from(["Linked spelling"]), "file/tpzip");
+      await archive(published, Readable.from(["Sitemap spelling"]), "file/tpzip");
+      assert.equal(await (await request(sample)).text(), "Linked spelling");
+      assert.equal(await (await request(published)).text(), "Sitemap spelling");
+      const xml = "<setting>https://infosys.beckhoff.com/content/1033/</setting>";
+      const config = downloadMount + "/download/Configuration/setting.xml";
+      await archive(config, Readable.from([xml]), "application/xml");
+      assert.equal(await (await request(config)).text(), xml);
+      assert.ok((await check(config)).passed);
+    },
+  );
+
+  await t.test(
     "downloads declare full and partial byte lengths and resume the right file",
     async () => {
       const key = "/content/1033/example/drive.zip";

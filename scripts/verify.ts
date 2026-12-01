@@ -204,14 +204,20 @@ function offsets(total: number, visible: number) {
 function watch(page: Page, origin: string) {
   const errors = new Set<string>();
   const documents = new Map<string, number>();
+  const resourceKey = (address: string) => {
+    if (address.startsWith(origin + "/")) return keyFor(new URL(address));
+    const linked = origin === source && siteUrl(address);
+    return linked ? keyFor(linked) : undefined;
+  };
   page.on("response", (r) => {
-    if (!r.url().startsWith(origin + "/")) return;
-    if (r.request().isNavigationRequest()) documents.set(keyFor(new URL(r.url())), r.status());
-    if (r.status() >= 400) errors.add(r.status() + " " + r.url().slice(origin.length));
+    const key = resourceKey(r.url());
+    if (!key) return;
+    if (r.request().isNavigationRequest()) documents.set(key, r.status());
+    if (r.status() >= 400) errors.add(r.status() + " " + key);
   });
   page.on("requestfailed", (r) => {
     const cause = r.failure()?.errorText || "unknown";
-    if (cause !== "net::ERR_ABORTED") errors.add(cause + " " + r.url().replace(origin, ""));
+    if (cause !== "net::ERR_ABORTED") errors.add(cause + " " + (resourceKey(r.url()) ?? r.url()));
   });
   return { errors, documents };
 }

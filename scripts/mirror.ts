@@ -17,7 +17,8 @@ import {
 import { load } from "cheerio";
 import { indexArticle, indexHtml, pdfText, removeArticle } from "../src/mirror/search-index";
 import { archive, getResource, readText, requestSource, SourceError } from "../src/mirror/store";
-import { asSource, keyFor, source } from "../src/mirror/urls";
+import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
+import { revisitAttachmentLinks } from "./attachments";
 import { refreshSitemaps } from "./sitemaps";
 
 const seeds = [
@@ -86,29 +87,39 @@ function sourceBackoff(error: unknown, seconds: number) {
     });
   }
 }
-async function rules() {
-  const prior = lookup("/robots.txt");
+async function rules(origin = source) {
+  const url = new URL("/robots.txt", origin);
+  const key = keyFor(url);
+  const prior = lookup(key);
   const stale = !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > day;
-  const r = await getResource("/robots.txt", false, stale);
-  const parser = robotsParser(source + "/robots.txt", await readText(r));
+  const r = await getResource(key, false, stale);
+  const parser = robotsParser(url.href, r.status === 200 ? await readText(r) : "");
   const delay = Math.max(1000, (parser.getCrawlDelay(agent) || 0) * 1000);
-  return { parser, delay, at: Date.now() };
+  return { parser, delay, at: Date.parse(r.captured.replace(" ", "T") + "Z"), fetched: stale };
+}
+
+function deferNextRequest(delay: number) {
+  transaction(() => setTime("crawl-next", Math.max(Date.now() + delay, settingTime("crawl-next"))));
+}
+
+// Index refreshes and first contact with a second publication host share
+// the same request clock as document captures.
+async function reserveRequest(delay: number) {
+  do {
+    const at = transaction(() => {
+      const next = Math.max(Date.now(), settingTime("crawl-next"));
+      setTime("crawl-next", next + delay);
+      return next;
+    });
+    await wait(Math.max(0, at - Date.now()));
+  } while (settingTime("crawl-backoff") > Date.now());
 }
 
 async function updateIndex(robots: Awaited<ReturnType<typeof rules>>) {
   return refreshSitemaps(async (key) => {
     if (robots.parser.isAllowed(asSource(key).href, agent) === false)
       throw new Error("The source excludes sitemap " + key + " from crawling");
-    // Reserve one request at a time on the same clock as the document worker.
-    // An explicitly requested index refresh can run alongside the normal crawl.
-    do {
-      const at = transaction(() => {
-        const next = Math.max(Date.now(), settingTime("crawl-next"));
-        setTime("crawl-next", next + robots.delay);
-        return next;
-      });
-      await wait(Math.max(0, at - Date.now()));
-    } while (settingTime("crawl-backoff") > Date.now());
+    await reserveRequest(robots.delay);
     try {
       return await requestSource(key);
     } catch (error) {
@@ -153,9 +164,11 @@ function claim(delay: number, indexOnly: boolean) {
 
 async function crawl(indexOnly: boolean, limit: number) {
   seed();
+  const fullCrawl = !indexOnly && limit === Infinity;
+  if (fullCrawl) await revisitAttachmentLinks();
   let robots = await rules(),
     count = 0;
-  const fullCrawl = !indexOnly && limit === Infinity;
+  let downloadRules: Awaited<ReturnType<typeof rules>> | undefined;
   let nextIndexCheck = settingTime("sitemaps-checked") + day;
   let checkBeforeExit = true;
   while (count < limit) {
@@ -184,14 +197,28 @@ async function crawl(indexOnly: boolean, limit: number) {
     }
     const { key, attempts, version } = task;
     checkBeforeExit = true;
-    if (robots.parser.isAllowed(asSource(key).href, agent) === false) {
-      transaction(() => {
-        db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
-        db().prepare("DELETE FROM queue WHERE key=?").run(key);
-      });
-      continue;
-    }
     try {
+      const target = asSource(key);
+      let policy = robots;
+      if (target.origin === downloadSource) {
+        if (!downloadRules || Date.now() - downloadRules.at > day) {
+          downloadRules = await rules(downloadSource);
+          if (downloadRules.fetched) {
+            const delay = Math.max(robots.delay, downloadRules.delay);
+            deferNextRequest(delay);
+            await reserveRequest(delay);
+          }
+        }
+        if (downloadRules.delay > robots.delay) deferNextRequest(downloadRules.delay);
+        policy = downloadRules;
+      }
+      if (policy.parser.isAllowed(target.href, agent) === false) {
+        transaction(() => {
+          db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
+          db().prepare("DELETE FROM queue WHERE key=?").run(key);
+        });
+        continue;
+      }
       const r = await getResource(key, false, version || false);
       finishCapture(key);
       console.log(r.status, r.size, key);

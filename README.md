@@ -18,6 +18,8 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
+Artikkelissa linkitetty esimerkkiprojekti tai muu liite ladataan artikkelin yhteydessä. Kun linkin ja sivukartan kirjoitusasu eroavat esimerkiksi hakemiston alkukirjaimen osalta, lataaja tarkistaa kummankin osoitteen erikseen. Myös ohjeista suoraan linkitetyt Beckhoffin latauspalvelimen tiedostot avautuvat paikallisesti. Niiden osoitteet alkavat paikallisella palvelimella polulla `/_beckhoff-downloads/download/`. Esimerkiksi EL40xx-ohjeeseen linkitetyn PDF:n voi avata ilman verkkoyhteyttä, kun sen lataus on valmis. [EL40xx-ohje](https://infosys.beckhoff.com/content/1033/el40xx/1246762123.html)
+
 ```sh
 bun run mirror index
 bun run mirror crawl

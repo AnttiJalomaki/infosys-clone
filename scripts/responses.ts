@@ -3,18 +3,27 @@ import { readFile } from "node:fs/promises";
 import { fileOf, lookup, type Resource } from "../src/mirror/db";
 import { localize } from "../src/mirror/response";
 import { decode, getResource, isText } from "../src/mirror/store";
-import { asSource, documentPath, keyFor, siteUrl } from "../src/mirror/urls";
+import {
+  asSource,
+  attachment,
+  documentPath,
+  downloadMount,
+  downloadSource,
+  keyFor,
+  localPath,
+  siteUrl,
+} from "../src/mirror/urls";
 import { signature } from "./reference";
 
-const attachment = /\.(?:zip|exe|pdf|tszip|tpzip|tnzip|mp4|xlsx)$/i;
-
 export function rendersAsPage(key: string, resource?: Resource) {
-  const { pathname } = asSource(key);
+  const url = asSource(key);
+  if (url.origin === downloadSource) return false;
+  const { pathname } = url;
   if (!resource) return documentPath.test(pathname) || !pathname.includes(".");
   if (resource.status >= 300 && resource.status < 400) return false;
   return (
     /html/i.test(resource.type) &&
-    !attachment.test(pathname) &&
+    !attachment(url) &&
     (resource.status === 200 || documentPath.test(pathname))
   );
 }
@@ -46,7 +55,7 @@ async function expectedBody(
   type: string,
   local: string,
 ) {
-  if (isText(type)) {
+  if (isText(type) && !resource.key.startsWith(downloadMount + "/")) {
     const bytes = live ? Buffer.from(await live.arrayBuffer()) : await readFile(fileOf(resource));
     const original = decode(bytes, type);
     const rewritten = localize(original, type, local);
@@ -90,15 +99,14 @@ export async function responsePair(key: string, local: string, reference: string
   if (redirect) {
     const src = sourceLocation && new URL(sourceLocation, upstream);
     const dst = actual.headers.get("location");
-    const wanted =
-      src && (siteUrl(src.href) ? local + src.pathname + src.search + src.hash : src.href);
+    const wanted = src && (siteUrl(src.href) ? local + localPath(src) : src.href);
     locationMatches = wanted === (dst && new URL(dst, local + key).href);
   }
   const kind = redirect
     ? "redirect"
     : sourceStatus >= 400
       ? "error"
-      : attachment.test(upstream.pathname)
+      : attachment(upstream)
         ? "download"
         : "asset";
   return {

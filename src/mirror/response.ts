@@ -5,19 +5,43 @@ import { fileOf, lookup, type Resource } from "./db";
 import { getResource, isText, Missing, readText, SourceError } from "./store";
 import { navigation } from "./navigation";
 import { searchResponse } from "./search";
-import { asSource, keyFor, siteUrl } from "./urls";
+import {
+  asSource,
+  attachment,
+  downloadMount,
+  downloadSource,
+  keyFor,
+  localPath,
+  siteUrl,
+} from "./urls";
 
-const sameHost = /(?:https?:)?\/\/infosys\.beckhoff\.com(?=[/?#"')\s<]|$)/gi;
+const sameHost =
+  /(?:https?:)?\/\/(?:infosys\.beckhoff\.(?:com|de)|bkinfosys\.beckhoff\.com)(?=[/?#"')\s<]|$)/gi;
+const publisherRoot = /(?:https?:)?\/\/download\.beckhoff\.com(?=\/download\/)/gi;
 export function localize(text: string, type: string, origin: string) {
-  if (!text.toLowerCase().includes("infosys.beckhoff.com")) return text;
+  if (!/(?:infosys|download)\.beckhoff\.(?:com|de)/i.test(text)) return text;
+  const downloads = /download\.beckhoff\.com/i.test(text);
+  function rewrite(markup: string) {
+    const mapped = markup.replace(sameHost, () => origin);
+    if (!downloads) return mapped;
+    return mapped.replace(publisherRoot, (host, offset: number) => {
+      // Quoted file names may contain a space or a parenthesis. Change only
+      // the host prefix, preserving original escaping, query and fragment.
+      const quote = mapped[offset - 1];
+      const tail = mapped.slice(offset + host.length);
+      const path = tail.split(quote === '"' || quote === "'" ? quote : /[\s"'<>)]+/, 1)[0];
+      const url = siteUrl(host + path);
+      return url?.origin === downloadSource && attachment(url) ? origin + downloadMount : host;
+    });
+  }
   if (/html/i.test(type)) {
     // Preserve visible technical text, listings, whitespace and the legacy doctype.
     return text.replace(
       /<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<(?:[^>"']|"[^"]*"|'[^']*')+>/gi,
-      (tag) => tag.replace(sameHost, origin),
+      rewrite,
     );
   }
-  return text.replace(sameHost, origin);
+  return rewrite(text);
 }
 
 export const textResponse = (body: string, type = "text/html", status = 200) =>
@@ -103,13 +127,17 @@ export async function serve(request: Request) {
         status: 405,
         headers: { allow: "GET, HEAD" },
       });
+    const publisher =
+      url.pathname === downloadMount || url.pathname.startsWith(downloadMount + "/");
+    if (publisher && siteUrl(url.pathname + url.search)?.origin !== downloadSource)
+      return new Response(null, { status: 404 });
     const key = keyFor(url);
     const stored = lookup(key);
     const nav = !stored && offline ? await navigation(url, true) : undefined;
     if (nav !== undefined) return textResponse(localize(nav, "text/html", url.origin));
     const r = stored || (await getResource(key, offline));
     let response: Response | undefined;
-    if (isText(r.type) && ![204, 304].includes(r.status)) {
+    if (!publisher && isText(r.type) && ![204, 304].includes(r.status)) {
       const original = await readText(r);
       const rewritten = localize(original, r.type, url.origin);
       if (rewritten !== original) response = textResponse(rewritten, r.type, r.status);
@@ -117,10 +145,7 @@ export async function serve(request: Request) {
     response ??= storedResponse(r, request);
     if (r.location && r.status >= 300 && r.status < 400) {
       const target = new URL(r.location, asSource(r.key));
-      response.headers.set(
-        "location",
-        siteUrl(target.href) ? target.pathname + target.search + target.hash : target.href,
-      );
+      response.headers.set("location", siteUrl(target.href) ? localPath(target) : target.href);
     }
     return response;
   } catch (error) {
