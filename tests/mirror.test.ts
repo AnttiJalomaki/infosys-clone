@@ -119,7 +119,7 @@ test("an isolated offline archive", async (t) => {
       const deSource = sourceKey.replace("english", "german").replace("1033", "1031");
       await capture(deSource, selected.replace("Examples", "Beispiele"));
       // An older installation already has the source bytes but no index rows.
-      db().exec("DELETE FROM menu_sources; DELETE FROM settings WHERE key='menu-sources-v1'");
+      db().exec("DELETE FROM menu_sources; DELETE FROM settings WHERE key='menu-sources-v2'");
       const offline = { headers: { "x-infosys-offline": "1" } };
       const canonical = menuPath + "?id=" + node;
       for (const [flags, expected] of [
@@ -182,6 +182,81 @@ test("an isolated offline archive", async (t) => {
       assert.equal((await request(asClicked, offline)).status, 404);
     },
   );
+
+  await t.test("capture each published location of an article and open its own tree", async () => {
+    const { navigation } = await import("../src/mirror/navigation");
+    const { articleMenuKey, indexCapturedMenus } = await import("../src/mirror/menu");
+    const { readText } = await import("../src/mirror/store");
+    const menu = "/english/menu/menu.php";
+    const article = "/content/1033/example/reused.html";
+    const primary = "9100000000000000101";
+    const early = "9100000000000000102";
+    const late = "9100000000000000103";
+    const unrelated = "9100000000000000104";
+    const nodeKey = (id: string) => menu + "?id=" + id;
+    const link = (id: string, selected = false) =>
+      '<a name="a' +
+      id +
+      '"></a><a href="' +
+      article +
+      "?id=" +
+      id +
+      '" target="main" ' +
+      (selected ? 'style="color:#ef0000;font-weight:bold;" ' : "") +
+      'id="e' +
+      id +
+      '">Chapter</a>';
+    const scroll = (id: string) =>
+      '<script type="text/javascript">anchorRefresh(\'a' + id + "');</script>";
+    const markup = (links: string) => "<html><body>" + links + "</body></html>";
+    const capture = (key: string, text: string) =>
+      archive(key, Readable.from([text]), "text/html; charset=UTF-8");
+    const revision = "0000000000000010";
+    await capture(article, "<title>Reused</title>");
+    await capture(
+      nodeKey("71"),
+      markup(link(early) + link(unrelated).replace("e" + unrelated, "e0")),
+    );
+    const priority = (id: string) =>
+      db().prepare("SELECT priority FROM queue WHERE key=?").get(nodeKey(id))?.priority;
+    assert.equal(priority(early), undefined);
+    const articleMenu = articleMenuKey(menu, article);
+    const original = markup(link(primary, true) + scroll(primary));
+    await capture(articleMenu, original);
+    assert.equal(priority(early), 6);
+    await capture(nodeKey("72"), markup(link(late)));
+    assert.equal(priority(late), 6);
+    assert.equal(priority(primary), undefined);
+    assert.equal(priority(unrelated), undefined);
+    const sql = db();
+    sql.exec("DELETE FROM menu_occurrences; DELETE FROM settings WHERE key='menu-sources-v2'");
+    sql.prepare("DELETE FROM queue WHERE key IN (?,?)").run(nodeKey(early), nodeKey(late));
+    await indexCapturedMenus(readText);
+    assert.equal(priority(early), 6);
+    assert.equal(priority(late), 6);
+
+    const branch = markup(link(early, true));
+    await capture(nodeKey(early), branch);
+    for (const [prefix, flag, expected] of [
+      ["..", "", branch],
+      ["../..", "&ancRel=1", markup(link(early, true) + scroll(early))],
+    ]) {
+      const path = menu + "?content=" + prefix + article + "&id=" + early + flag;
+      const response = await request(path);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), expected);
+    }
+    // Unknown document/ID combinations still require the publisher's response.
+    const mismatch = new URL(menu + "?content=../content/1033/other.html&id=" + early, local);
+    assert.equal(await navigation(mismatch, false), undefined);
+    const { queueRevision } = await import("../src/mirror/db");
+    queueRevision(articleMenu, revision, 6);
+    await archive(articleMenu, Readable.from([original]), "text/html", 200, null, revision);
+    assert.equal(
+      sql.prepare("SELECT version FROM revalidations WHERE key=?").get(nodeKey(early))?.version,
+      revision,
+    );
+  });
 
   await t.test("redirects preserve their status, destination, fragment and body", async () => {
     const key = "/redirect.html";

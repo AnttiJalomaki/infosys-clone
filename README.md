@@ -16,9 +16,13 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 ## Sivujen tallennus
 
+Beckhoff julkaisee TwinCAT 2:n ohjeita myös CHM-paketteina. Kummankin kielen Art-Net-paketista löytyi 18 nykyisen verkkokäsikirjan 23 artikkelipolusta. Kaikkien 18 artikkelin HTML erosi verkkoversiosta. Siksi tämä kopio tallentaa HTML:n ja sen käyttämät kuvat suoraan julkisen sivuston osoitteista. [Beckhoffin englanninkieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1033/chm) · [Saksankieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1031/chm)
+
 Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
 Artikkelin ja kansiokuvakkeen osoitteet voivat avata saman valikkopuun. Paikallinen palvelin löytää tallennetusta puusta Beckhoffin merkitsemän solmun ja säilyttää kansion korostuksen ja vierityskohdan. Näin tallennetun kansion voi avata myös ilman verkkoyhteyttä. Verkkokäytössä lataaja tarkistaa erikseen myös selaimessa avatun osoitteen alkuperäisen vastauksen.
+
+Sama käsikirja voi esiintyä useassa valikon haarassa. Lataaja lukee haarojen tunnukset Beckhoffin omista artikkelilinkeistä ja tallentaa kunkin lisähaaran alkuperäisen valikon. Kun avaat tallennetun linkin, sen tunnus määrää paikallisessa näkymässä avautuvan haaran.
 
 Artikkelissa linkitetty esimerkkiprojekti tai muu liite ladataan artikkelin yhteydessä. Kun linkin ja sivukartan kirjoitusasu eroavat esimerkiksi hakemiston alkukirjaimen osalta, lataaja tarkistaa kummankin osoitteen erikseen. Myös ohjeista suoraan linkitetyt Beckhoffin latauspalvelimen tiedostot avautuvat paikallisesti. Niiden osoitteet alkavat paikallisella palvelimella polulla `/_beckhoff-downloads/download/`. Esimerkiksi EL40xx-ohjeeseen linkitetyn PDF:n voi avata ilman verkkoyhteyttä, kun sen lataus on valmis. [EL40xx-ohje](https://infosys.beckhoff.com/content/1033/el40xx/1246762123.html)
 

@@ -119,7 +119,7 @@ export async function archive(
       if (current) return current;
     }
     recordResource({ key, status, type, location, ...blob });
-    indexMenu(key, status === 200 && /html/i.test(type) ? text : undefined);
+    indexMenu(key, status === 200 && /html/i.test(type) ? text : undefined, version);
     if (text !== undefined) discover(key, type, text, status, { version });
     if (pdf) indexArticle(key, pdf.title, pdf.body);
     else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))

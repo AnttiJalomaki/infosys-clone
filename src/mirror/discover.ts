@@ -2,6 +2,7 @@ import { indexHtml } from "./search-index";
 import { load } from "cheerio";
 import { db, queueRevision, queueWriter } from "./db";
 import { parseSitemap } from "./sitemap";
+import { articleMenuKey, menuLinks, recordMenuLinks } from "./menu";
 import { asSource, attachment, keyFor, menuPath, siteUrl, source } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
@@ -75,6 +76,7 @@ export function discover(
   if (/css/i.test(type)) return cssReferences(body);
   if (!/html|xml|svg/i.test(type)) return;
   const $ = load(body, { xml: /xml|svg/i.test(type) && !/html/i.test(type) });
+  if (status === 200 && menuPath.test(base.pathname)) recordMenuLinks(menuLinks(base.pathname, $));
   const documentUrl = siteUrl($("base[href]").first().attr("href") || base.href, base) || base;
   for (const el of $(
     "[src],[href],[background],[poster],[data-src],[srcset],object[data],image",
@@ -128,12 +130,7 @@ export function discover(
       const wrapper = language === "german" ? "/index.php" : "/english.php";
       add(wrapper + "?" + new URLSearchParams({ content: ".." + base.pathname, id: "" }), 5);
     }
-    const menu = new URLSearchParams({
-      content: "../.." + base.pathname,
-      id: "",
-      ancRel: "1",
-    });
-    add("/" + language + "/menu/menu.php?" + menu, opensFrames ? 6 : 35);
+    add(articleMenuKey("/" + language + "/menu/menu.php", base.pathname), opensFrames ? 6 : 35);
     if (status === 200 && !linksOnly) {
       indexHtml(key, $);
       queuePublishedTranslation(key);

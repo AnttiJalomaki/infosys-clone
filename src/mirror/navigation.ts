@@ -1,5 +1,11 @@
 import { lookup } from "./db";
-import { highlight, indexCapturedMenus, menuSource, withoutMenuScroll } from "./menu";
+import {
+  highlight,
+  indexCapturedMenus,
+  menuSource,
+  selectedArticle,
+  withoutMenuScroll,
+} from "./menu";
 import { readText } from "./store";
 import { htmlEscape, menuPath, normalizedContent, wrapperPath } from "./urls";
 
@@ -55,10 +61,15 @@ export async function navigation(url: URL, offline: boolean) {
   const content = params.get("content");
   if (!id && content?.startsWith("../../")) return;
   if (!/^\d*$/.test(id)) return;
+  const occurrence = content !== null && id !== "";
+  const article =
+    occurrence && /^(?:\.\.\/){1,2}content\/10(?:31|33)\/[\w./%-]+\.html?$/i.test(content)
+      ? normalizedContent(content)
+      : undefined;
   if (
     !offline &&
     ([...params.keys()].some((k) => !menuParameters.has(k)) ||
-      (content !== null && (id !== "" || !publishedContent.test(content))) ||
+      (content !== null && (occurrence ? !article : !publishedContent.test(content))) ||
       ["noHl", "ancRel"].some((k) => params.has(k) && !/^[01]$/.test(params.get(k)!)))
   )
     return;
@@ -73,6 +84,7 @@ export async function navigation(url: URL, offline: boolean) {
     if (captured) markup = withoutMenuScroll(await readText(captured, true));
   }
   if (markup === undefined) return;
+  if (!offline && occurrence && selectedArticle(markup, url.pathname, id) !== article) return;
   if (params.get("noHl") === "1") markup = markup.replace(highlight, "");
   if (params.get("ancRel") === "1" && id && id !== "0" && markup.includes('name="a' + id + '"')) {
     markup = markup.replace(

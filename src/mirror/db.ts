@@ -26,6 +26,9 @@ export function db() {
     CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS menu_sources (source_key TEXT PRIMARY KEY, node_key TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS menu_sources_by_node ON menu_sources(node_key);
+    CREATE TABLE IF NOT EXISTS menu_occurrences (
+      article_menu TEXT NOT NULL, node_key TEXT NOT NULL, PRIMARY KEY(article_menu,node_key)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS queue (
       key TEXT PRIMARY KEY, priority INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
       available INTEGER NOT NULL DEFAULT 0, error TEXT
