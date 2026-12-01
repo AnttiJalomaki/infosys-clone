@@ -39,6 +39,8 @@ Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden
 
 Tämän koneen latauspalvelu käyttää komentoa `bun run mirror watch`. Jonon tyhjennyttyä se odottaa Chromen myöhemmin löytämiä tiedostoja ja tarkistaa julkisen sivukartan edelleen kerran vuorokaudessa.
 
+Lataaja tarkistaa kerran vuorokaudessa sivukartan yhteydessä myös englannin- ja saksankielisen uutissivun sekä niillä julkaistut InfoSysin RSS-syötteet. Lataaja lukee uutisten HTML-kuvaukset ja tallentaa esikatselukuvat, syötteen tunnuskuvan ja linkitetyt ohjeet paikallista käyttöä varten. Tarkistin kirjaa puuttuvat osoitteet latausjonoon. Syötteen tarkistus valmistuu, kun sen viittaamat paikalliset kohteet ovat mukana arkistossa. [Englanninkieliset uutiset](https://infosys.beckhoff.com/content/1033/rss/bkinfosys_news.htm) · [Saksankieliset uutiset](https://infosys.beckhoff.com/content/1031/rss/bkinfosys_news.htm)
+
 Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
 
 Selain saa ladattavan tiedoston koon jo vastauksen otsakkeista. Esimerkiksi PDF- ja ZIP-tiedostoista voi pyytää osan tavuvälillä, jolloin keskeytyneen latauksen voi jatkaa samasta kohdasta.

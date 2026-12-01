@@ -22,6 +22,7 @@ import { archive, getResource, readText, requestSource, SourceError } from "../s
 import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
 import { indexCapturedMenus } from "../src/mirror/menu";
 import { revisitAttachmentLinks } from "./attachments";
+import { revisitPublishedNews } from "./feeds";
 import { refreshSitemaps } from "./sitemaps";
 
 const seeds = [
@@ -173,6 +174,7 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
   if (fullCrawl) {
     await indexCapturedMenus(readText);
     await revisitAttachmentLinks();
+    await revisitPublishedNews();
   }
   let robots = await rules(),
     count = 0;

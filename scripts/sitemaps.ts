@@ -8,6 +8,7 @@ import {
   type Resource,
 } from "../src/mirror/db";
 import { parseSitemap } from "../src/mirror/sitemap";
+import { queuePublishedNews } from "./feeds";
 import { decode, storeBlob } from "../src/mirror/store";
 
 type Capture = Omit<Resource, "captured">;
@@ -84,6 +85,7 @@ export async function refreshSitemaps(read: (key: string) => Promise<Response>) 
       DROP TABLE sitemap_changes;
       DROP TABLE next_sitemap;
     `);
+    queuePublishedNews(version);
     for (const map of maps.values()) {
       recordResource(map);
       finishCapture(map.key);

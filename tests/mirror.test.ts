@@ -703,5 +703,70 @@ test("an isolated offline archive", async (t) => {
       assert.equal(await readText(lookup(article)!), fresh);
     },
   );
+  await t.test("RSS reader images, article links and enclosures are available offline", async () => {
+    const { revisitPublishedNews } = await import("../scripts/feeds");
+    const key = "/content/1033/rss/sample.xml";
+    const base = "/content/1033/feed-example/";
+    const xml = `<rss xmlns:content="urn:content"><channel xml:base="${base}">
+      <image><url>logo.jpg</url></image>
+      <item><link>article.html</link><enclosure url="file.zip"/>
+        <description><![CDATA[<img src="pic.png" srcset="pic.png 1x, double.png 2x">
+          <a href="/search/default.aspx?q=secret">search</a>
+          <img src="https://elsewhere.example/outside.png">]]></description>
+        <content:encoded xml:base="nested/">&lt;img src="extra.png"&gt;</content:encoded>
+      </item></channel></rss>`;
+    const expected = [
+      "logo.jpg", "article.html", "file.zip", "pic.png", "double.png", "nested/extra.png",
+    ];
+    const keys = expected.map((file) => base + file);
+    await archive(key, Readable.from([xml]), "application/xml");
+    const sql = db();
+    const priority = (k: string) =>
+      sql.prepare("SELECT priority FROM queue WHERE key=?").get(k)?.priority;
+    assert.deepEqual(keys.map(priority), [6, 18, 6, 1, 1, 1]);
+    assert.equal(priority("/search/default.aspx?lg=en"), undefined);
+    assert.equal(priority("/outside.png"), undefined);
+    for (const k of keys) sql.prepare("DELETE FROM queue WHERE key=?").run(k);
+    await revisitPublishedNews();
+    assert.deepEqual(keys.map(priority), [6, 18, 6, 1, 1, 1]);
+    const unfinished = await check(key);
+    assert.equal(unfinished.passed, false);
+    assert.deepEqual(new Set(unfinished.waitingFor), new Set(keys));
+    for (const k of keys) await archive(k, Readable.from(["example"]), "application/octet-stream");
+    const complete = await check(key);
+    assert.ok(complete.passed);
+    assert.deepEqual(new Set(Object.keys(complete.sources)), new Set([key, ...keys]));
+  });
+
+  await t.test("a published news page refreshes its feed even when its sitemap date stays the same", async () => {
+    const { refreshSitemaps } = await import("../scripts/sitemaps");
+    const { newsPages } = await import("../src/mirror/feeds");
+    const [page, other] = newsPages;
+    const feed = "/content/1031/rss/updates.xml";
+    const body = '<link rel="alternate" type="application/rss+xml" href="./updates.xml">';
+    const xml = '<rss><channel><item><description><![CDATA[<img src="new.png">]]></description></item></channel></rss>';
+    const snapshot = () => Promise.resolve(new Response(
+      "<urlset><url><loc>https://infosys.beckhoff.com" + page + "</loc><lastmod>2026-01-01</lastmod></url></urlset>",
+      { headers: { "content-type": "application/xml" } },
+    ));
+    const version = (key: string) => db().prepare("SELECT version FROM revalidations WHERE key=?").get(key)?.version;
+    await refreshSitemaps(snapshot);
+    const first = String(version(page));
+    assert.equal(version(other), undefined);
+    await archive(page, Readable.from([body]), "text/html", 200, null, first);
+    assert.equal(version(feed), first);
+    await archive(feed, Readable.from([xml]), "application/xml", 200, null, first);
+    assert.equal(version("/content/1031/rss/new.png"), first);
+    assert.equal(version(page), undefined);
+    await assert.rejects(refreshSitemaps(async () => new Response("unavailable", { status: 503 })));
+    assert.equal(version(page), undefined);
+    const same = await refreshSitemaps(snapshot);
+    assert.ok("changed" in same);
+    assert.equal(same.changed, 0);
+    assert.equal(version(page), undefined);
+    db().prepare("UPDATE settings SET value='0' WHERE key='news-checked'").run();
+    await refreshSitemaps(snapshot);
+    assert.ok(version(page) && version(page) !== first);
+  });
   assert.equal(outbound, 0);
 });

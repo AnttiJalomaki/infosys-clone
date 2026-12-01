@@ -1,17 +1,38 @@
 import { Readable } from "node:stream";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext, Page, Request } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
 import { anonymousSearchReference, keyFor, siteUrl } from "../src/mirror/urls";
 
 export const signature = (r: Resource) => [r.status, r.type, r.digest, r.location || ""].join(" ");
 
+function requestPage(request: Request) {
+  try {
+    return request.frame().page();
+  } catch (error) {
+    // Chrome sends a popup's first navigation before Playwright has its frame.
+    if (!request.isNavigationRequest()) throw error;
+  }
+}
+
 export function originalResponses(context: BrowserContext, mode: string) {
   const traces = new WeakMap<Page, Map<string, string>>();
+  const pending = new Map<Request, [string, string]>();
   const enqueue = queueWriter();
   function trace(page: Page) {
     if (!traces.has(page)) traces.set(page, new Map());
-    return traces.get(page)!;
+    const sources = traces.get(page)!;
+    for (const [request, [key, value]] of pending) {
+      if (requestPage(request) !== page) continue;
+      sources.set(key, value);
+      pending.delete(request);
+    }
+    return sources;
+  }
+  function record(request: Request, key: string, value: string) {
+    const page = requestPage(request);
+    if (page) trace(page).set(key, value);
+    else pending.set(request, [key, value]);
   }
   async function setup() {
     if (mode === "live") {
@@ -52,7 +73,7 @@ export function originalResponses(context: BrowserContext, mode: string) {
             await response.dispose();
           }
         } catch (error) {
-          if (!request.frame().page().isClosed()) console.error("Search reference:", String(error));
+          if (!requestPage(request)?.isClosed()) console.error("Search reference:", String(error));
           await route.abort("failed").catch(() => {});
         }
       });
@@ -74,10 +95,12 @@ export function originalResponses(context: BrowserContext, mode: string) {
       });
       return;
     }
+    context.on("page", trace);
+    context.on("close", () => pending.clear());
     await context.route("**/*", async (route) => {
-      const url = siteUrl(route.request().url());
+      const request = route.request();
+      const url = siteUrl(request.url());
       if (!url) {
-        const request = route.request();
         const external = new URL(request.url());
         if (
           external.hostname !== "statistics.beckhoff.com" &&
@@ -85,14 +108,13 @@ export function originalResponses(context: BrowserContext, mode: string) {
             request.resourceType(),
           )
         )
-          trace(request.frame().page()).set(external.href, "");
+          record(request, external.href, "");
         return route.abort("internetdisconnected");
       }
-      const key = keyFor(url),
-        page = route.request().frame().page();
+      const key = keyFor(url);
       const resource = lookup(key);
       if (!resource) {
-        trace(page).set(key, "");
+        record(request, key, "");
         if (!url.pathname.toLowerCase().startsWith("/search/")) enqueue.run(key, 8, key);
         return route.fulfill({
           status: 503,
@@ -100,7 +122,7 @@ export function originalResponses(context: BrowserContext, mode: string) {
           body: "Original response is missing from the archive",
         });
       }
-      trace(page).set(key, signature(resource));
+      record(request, key, signature(resource));
       const headers: Record<string, string> = { "content-type": resource.type };
       if (resource.location) headers.location = resource.location;
       return route.fulfill({

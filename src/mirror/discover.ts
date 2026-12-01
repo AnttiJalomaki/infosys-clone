@@ -1,6 +1,8 @@
 import { indexHtml } from "./search-index";
 import { load } from "cheerio";
 import { db, queueRevision, queueWriter } from "./db";
+import { newsLinkPriority, newsPages, rssReferences } from "./feeds";
+import { cssReferences, markupReferences } from "./links";
 import { parseSitemap } from "./sitemap";
 import { articleMenuKey, menuLinks, recordMenuLinks } from "./menu";
 import { asSource, attachment, keyFor, menuPath, siteUrl, source } from "./urls";
@@ -33,7 +35,10 @@ export function discover(
   function add(value: string | undefined, priority: number) {
     if (!value || value.startsWith("#")) return;
     const url = siteUrl(value, base);
-    if (!url || url.pathname.toLowerCase().startsWith("/search/")) return;
+    if (url) visit(url, priority);
+  }
+  function visit(url: URL, priority: number) {
+    if (url.pathname.toLowerCase().startsWith("/search/")) return;
     if (menuPath.test(url.pathname) && url.searchParams.has("id")) {
       const id = url.searchParams.get("id");
       if (id && /^\d+$/.test(id)) url.search = "?id=" + id;
@@ -52,14 +57,6 @@ export function discover(
       for (const row of spellings) queue(String(row.key), priority);
     }
   }
-  function cssReferences(css: string) {
-    const uncommented = css.replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const match of uncommented.matchAll(
-      /url\(\s*["']?([^)'"]+)["']?\s*\)|@import\s+["']([^"']+)["']/gi,
-    )) {
-      add((match[1] || match[2]).trim(), 1);
-    }
-  }
 
   if (/^\/(?:content\/\d+\/)?sitemap\d*\.xml$/i.test(base.pathname)) {
     if (db().prepare("SELECT 1 FROM settings WHERE key='sitemaps-version'").get()) return;
@@ -73,36 +70,16 @@ export function discover(
     }
     return;
   }
-  if (/css/i.test(type)) return cssReferences(body);
+  if (/css/i.test(type)) return cssReferences(body, base, visit);
   if (!/html|xml|svg/i.test(type)) return;
   const $ = load(body, { xml: /xml|svg/i.test(type) && !/html/i.test(type) });
   if (status === 200 && menuPath.test(base.pathname)) recordMenuLinks(menuLinks(base.pathname, $));
-  const documentUrl = siteUrl($("base[href]").first().attr("href") || base.href, base) || base;
-  for (const el of $(
-    "[src],[href],[background],[poster],[data-src],[srcset],object[data],image",
-  ).toArray()) {
-    const tag = el.tagName.toLowerCase();
-    const node = $(el);
-    for (const attr of [
-      "src",
-      "href",
-      "xlink:href",
-      "data-src",
-      "background",
-      "poster",
-      ...(tag === "object" ? ["data"] : []),
-    ]) {
-      const value = node.attr(attr);
-      if (!value || value.startsWith("#")) continue;
-      const url = siteUrl(value, documentUrl);
-      if (url) {
-        const linked = tag === "a" || tag === "area";
-        add(url.href, linked ? (attachment(url) ? 6 : 30) : 1);
-      }
-    }
-    for (const part of (node.attr("srcset") || "").split(",")) add(part.trim().split(/\s+/)[0], 1);
-  }
-  $("style,[style]").each((_, el) => cssReferences($(el).attr("style") || $(el).text()));
+  const documentUrl = markupReferences(
+    $,
+    base,
+    visit,
+    newsPages.includes(key) ? newsLinkPriority : 30,
+  );
   $("meta[http-equiv]").each((_, el) => {
     if ($(el).attr("http-equiv")?.toLowerCase() === "refresh")
       add(
@@ -113,8 +90,10 @@ export function discover(
         2,
       );
   });
-  // RSS items and enclosures are text/attribute URLs, not ordinary HTML links.
-  if (/xml/.test(type)) {
+  const feed = rssReferences(key, type, body);
+  if (feed) {
+    for (const [target, priority] of feed) add(target, priority);
+  } else if (/xml/.test(type)) {
     $("item > link, entry > id").each((_, el) => add($(el).text().trim(), 30));
     $("enclosure[url]").each((_, el) => add($(el).attr("url"), 20));
   }

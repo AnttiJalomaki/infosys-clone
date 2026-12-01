@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { fileOf, lookup, type Resource } from "../src/mirror/db";
+import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
+import { rssReferences } from "../src/mirror/feeds";
 import { localize } from "../src/mirror/response";
 import { decode, getResource, isText } from "../src/mirror/store";
 import {
@@ -59,21 +60,23 @@ async function expectedBody(
     const bytes = live ? Buffer.from(await live.arrayBuffer()) : await readFile(fileOf(resource));
     const original = decode(bytes, type, true);
     const rewritten = localize(original, type, local);
+    const feed = rssReferences(resource.key, type, original);
     if (original !== rewritten)
       return {
         ...measureBytes(Buffer.from(rewritten)),
         type: type.split(";")[0] + "; charset=utf-8",
+        feed,
       };
-    return { ...(live ? measureBytes(bytes) : resource), type };
+    return { ...(live ? measureBytes(bytes) : resource), type, feed };
   }
-  return { ...(live ? await measureStream(live) : resource), type };
+  return { ...(live ? await measureStream(live) : resource), type, feed: undefined };
 }
 
 export async function responsePair(key: string, local: string, reference: string, warm: boolean) {
   const upstream = asSource(key);
   const storedKey = keyFor(upstream);
   const resource = warm ? await getResource(storedKey) : lookup(storedKey);
-  if (!resource) return { key, passed: false, waitingFor: [storedKey] };
+  if (!resource) return { key, passed: false, waitingFor: [storedKey], sources: {} };
   const request = (url: string | URL, headers?: Record<string, string>) =>
     fetch(url, {
       headers: { "accept-encoding": "identity", ...headers },
@@ -109,17 +112,33 @@ export async function responsePair(key: string, local: string, reference: string
       : attachment(upstream)
         ? "download"
         : "asset";
+  const sources: Record<string, string> = {};
+  if (reference === "archive") sources[storedKey] = signature(resource);
+  const waitingFor: string[] = [];
+  if (expected.feed) {
+    const enqueue = queueWriter();
+    for (const [target, priority] of expected.feed) {
+      const saved = lookup(target);
+      if (!saved) {
+        waitingFor.push(target);
+        enqueue.run(target, priority, target);
+      } else if (reference === "archive") sources[target] = signature(saved);
+    }
+  }
   return {
     key,
     kind,
     sourceStatus,
     localStatus: actual.status,
     ...(redirect ? { sourceLocation, localLocation: actual.headers.get("location") } : {}),
-    sources: reference === "archive" ? { [storedKey]: signature(resource) } : {},
+    sources,
+    ...(expected.feed ? { feedTargets: expected.feed.size } : {}),
+    ...(waitingFor.length ? { waitingFor } : {}),
     bytes: received.size,
     contentLength: declaredSize,
     sha256: received.digest,
     passed:
+      !waitingFor.length &&
       sourceStatus === actual.status &&
       locationMatches &&
       (declaredSize === null ? !expectsSize : declaredSize === String(expected.size)) &&
