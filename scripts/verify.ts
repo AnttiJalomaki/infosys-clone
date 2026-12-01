@@ -257,6 +257,11 @@ async function pagePair(key: string, load = ready) {
     test = await cloneContext.newPage();
   const original = watch(ref, source),
     clone = watch(test, local);
+  function missingSources() {
+    const sources = Object.fromEntries(raw.trace(ref));
+    const waitingFor = Object.keys(sources).filter((key) => !sources[key]);
+    if (waitingFor.length) return { key, passed: false, waitingFor, sources };
+  }
   try {
     await Promise.all([load(ref, source + key), load(test, local + key)]);
     const a = content(ref, key),
@@ -269,6 +274,14 @@ async function pagePair(key: string, load = ready) {
       linkedDownloads(a, true),
       linkedDownloads(b, false),
     ]);
+    const trace = raw.trace(ref);
+    for (const { key: linked } of expectedFiles) {
+      const file = lookup(linked);
+      if (!file) queueWriter().run(linked, 6, linked);
+      trace.set(linked, file ? signature(file) : "");
+    }
+    const incomplete = missingSources();
+    if (incomplete) return incomplete;
     const expected = new URL(a.url()),
       actual = new URL(b.url());
     if (
@@ -311,14 +324,8 @@ async function pagePair(key: string, load = ready) {
           ]);
         }
       }
-    const trace = raw.trace(ref);
-    for (const { key: linked } of expectedFiles) {
-      const file = lookup(linked);
-      if (!file) queueWriter().run(linked, 6, linked);
-      trace.set(linked, file ? signature(file) : "");
-    }
-    const waitingFor = [...trace].filter(([, v]) => !v).map(([k]) => k);
-    if (waitingFor.length) return { key, passed: false, waitingFor };
+    const missingAfterScroll = missingSources();
+    if (missingAfterScroll) return missingAfterScroll;
     const missing = [...clone.errors].filter((e) => !original.errors.has(e));
     const linksMatch = JSON.stringify(expectedFiles) === JSON.stringify(actualFiles);
     const requested = keyFor(asSource(key));
@@ -345,11 +352,12 @@ async function pagePair(key: string, load = ready) {
       ...(videosMatch ? {} : { localVideos }),
       originalErrors: [...original.errors],
       missing,
-      passed: geometry && !differing && !missing.length && statusMatches && linksMatch && videosMatch,
+      passed:
+        geometry && !differing && !missing.length && statusMatches && linksMatch && videosMatch,
     };
   } catch (error) {
-    const waitingFor = [...raw.trace(ref)].filter(([, v]) => !v).map(([k]) => k);
-    if (waitingFor.length) return { key, passed: false, waitingFor };
+    const incomplete = missingSources();
+    if (incomplete) return incomplete;
     throw error;
   } finally {
     await Promise.all([ref.close(), test.close()]);
@@ -398,11 +406,12 @@ async function checkPage(key: string, status?: number) {
       for (const address of addresses) {
         const reply = await responsePair(address, local, reference, false);
         const view = await pagePair(address, loadErrorMarkup);
-        if (reply.waitingFor || view.waitingFor)
+        const missingView = "waitingFor" in view ? view.waitingFor : [];
+        if (reply.waitingFor || missingView.length)
           return {
             key,
             passed: false,
-            waitingFor: [...new Set([...(reply.waitingFor ?? []), ...(view.waitingFor ?? [])])],
+            waitingFor: [...new Set([...(reply.waitingFor ?? []), ...missingView])],
             navigation,
           };
         const { sources: bodySources, ...body } = reply;
@@ -474,15 +483,18 @@ try {
   for (const key of paths) {
     if (!browser.isConnected()) throw new Error("Chrome closed before the audit finished");
     const row = resumed && prior.get(suite, key);
-    if (row && row.passed) {
+    if (row) {
       const refs = JSON.parse(String(row.sources)) as Record<string, string>;
+      const stillWaiting = !row.passed && refs[key] && Object.values(refs).includes("");
       if (
+        (row.passed || stillWaiting) &&
         Object.entries(refs).every(([k, sig]) => {
           const r = lookup(k);
-          return r && signature(r) === sig;
+          return r ? signature(r) === sig : sig === "";
         })
       ) {
-        skipped++;
+        if (row.passed) skipped++;
+        else waiting++;
         continue;
       }
     }

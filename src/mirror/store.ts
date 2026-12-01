@@ -75,6 +75,16 @@ export async function storeBlob(stream: Readable, inspect?: (file: string) => Pr
   }
 }
 
+export interface PublicSnapshot {
+  sourceUrl: string;
+  archiveUrl: string;
+  snapshotAt: string;
+  lastModified: string;
+  payloadSha1: string;
+}
+
+export class SupersededSnapshot extends Error {}
+
 export async function archive(
   key: string,
   stream: Readable,
@@ -83,6 +93,7 @@ export async function archive(
   location: string | null = null,
   version?: string,
   observedRevision?: string | null,
+  snapshot?: PublicSnapshot,
 ) {
   let text: string | undefined;
   const blob = await storeBlob(stream, async (tmpFile) => {
@@ -110,6 +121,28 @@ export async function archive(
       ? await pdfText(fileOf(blob), key)
       : undefined;
   return transaction(() => {
+    let generation: string | undefined;
+    if (snapshot) {
+      const current = lookup(key);
+      if (current) return current;
+      const published = db().prepare("SELECT lastmod FROM sitemap WHERE key=?").get(key);
+      const lastmod = new Date(snapshot.lastModified).toISOString().slice(0, 10);
+      const active = db()
+        .prepare("SELECT 1 FROM queue WHERE key=? AND available>?")
+        .get(key, Date.now());
+      if (
+        published?.lastmod !== lastmod ||
+        snapshot.snapshotAt.slice(0, 10) <= lastmod ||
+        active ||
+        sourceRevision(key) ||
+        db().prepare("SELECT 1 FROM revalidations WHERE key=?").get(key)
+      )
+        throw new SupersededSnapshot(key);
+      generation = String(
+        db().prepare("SELECT value FROM settings WHERE key='sitemaps-version'").get()?.value ??
+          "0000000000000000",
+      );
+    }
     // A slower request from an earlier sitemap revision must not overwrite
     // a response already accepted for the newer revision.
     const superseded = version
@@ -119,9 +152,20 @@ export async function archive(
       const current = lookup(key);
       if (current) return current;
     }
+    const confirming =
+      !snapshot && (version !== undefined || observedRevision !== undefined)
+        ? db()
+            .prepare(
+              "SELECT snapshot_digest FROM public_snapshots WHERE key=? AND confirmed_at IS NULL",
+            )
+            .get(key)
+        : undefined;
     recordResource({ key, status, type, location, ...blob });
     indexMenu(key, status === 200 && /html/i.test(type) ? text : undefined, version);
-    if (text !== undefined) discover(key, type, text, status, { version });
+    if (text !== undefined)
+      discover(key, type, text, status, {
+        version: confirming?.snapshot_digest === blob.digest ? undefined : version,
+      });
     if (pdf) indexArticle(key, pdf.title, pdf.body);
     else if (key.startsWith("/content/") && (status !== 200 || !/html/i.test(type)))
       removeArticle(key);
@@ -133,6 +177,32 @@ export async function archive(
       else queueWriter().run(target, 2, target);
     }
     finishCapture(key, version);
+    if (snapshot && generation) {
+      db()
+        .prepare(
+          `INSERT INTO public_snapshots
+        (key,source_url,archive_url,snapshot_at,last_modified,payload_sha1,snapshot_digest)
+        VALUES(?,?,?,?,?,?,?)`,
+        )
+        .run(
+          key,
+          snapshot.sourceUrl,
+          snapshot.archiveUrl,
+          snapshot.snapshotAt,
+          snapshot.lastModified,
+          snapshot.payloadSha1,
+          blob.digest,
+        );
+      // Check a stable sample against Beckhoff immediately. The rest keep a
+      // live confirmation queued behind uncaptured articles and ahead of frames.
+      queueRevision(key, generation, Number.parseInt(blob.digest.slice(0, 2), 16) < 4 ? 0 : 55);
+    } else if (confirming) {
+      db()
+        .prepare(
+          "UPDATE public_snapshots SET confirmed_at=CURRENT_TIMESTAMP,origin_digest=? WHERE key=?",
+        )
+        .run(blob.digest, key);
+    }
     return lookup(key)!;
   });
 }
@@ -206,7 +276,11 @@ export async function requestSource(key: string, signal = AbortSignal.timeout(so
   return response;
 }
 
-export async function fetchResource(key: string, version?: string, idleTimeout = sourceIdleTimeout) {
+export async function fetchResource(
+  key: string,
+  version?: string,
+  idleTimeout = sourceIdleTimeout,
+) {
   const observedRevision = version ? undefined : sourceRevision(key);
   const controller = new AbortController();
   const timer = setTimeout(

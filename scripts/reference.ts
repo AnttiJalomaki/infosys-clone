@@ -4,6 +4,7 @@ import { buffer } from "node:stream/consumers";
 import type { BrowserContext, Page, Request } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
+import { navigationPriority } from "../src/mirror/menu";
 import { anonymousSearchReference, feedRequestKey, keyFor, siteUrl } from "../src/mirror/urls";
 
 export const signature = (r: Resource) => [r.status, r.type, r.digest, r.location || ""].join(" ");
@@ -92,7 +93,8 @@ export function originalResponses(context: BrowserContext, mode: string) {
         // DevTools strips text byte-order marks and transcodes legacy text to
         // UTF-8. Let the collector record the original public response.
         const status = res.status();
-        if (status === 200 || status === 404 || status === 410) enqueue.run(key, 8, key);
+        if (status === 200 || status === 404 || status === 410)
+          enqueue.run(key, navigationPriority(key, 8), key);
         else if (status >= 300 && status < 400 && res.headers().location) enqueue.run(key, 2, key);
       });
       return;
@@ -117,7 +119,8 @@ export function originalResponses(context: BrowserContext, mode: string) {
       const resource = lookup(key);
       if (!resource) {
         record(request, key, "");
-        if (!url.pathname.toLowerCase().startsWith("/search/")) enqueue.run(key, 8, key);
+        if (!url.pathname.toLowerCase().startsWith("/search/"))
+          enqueue.run(key, navigationPriority(key, 8), key);
         return route.fulfill({
           status: 503,
           contentType: "text/plain",

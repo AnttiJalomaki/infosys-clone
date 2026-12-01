@@ -4,7 +4,7 @@ import { db, queueRevision, queueWriter } from "./db";
 import { newsLinkPriority, newsPages, rssReferences } from "./feeds";
 import { cssReferences, markupReferences } from "./links";
 import { parseSitemap, sitemapPagePriority } from "./sitemap";
-import { articleMenuKey, menuLinks, recordMenuLinks } from "./menu";
+import { articleMenuKey, menuLinks, navigationPriority, recordMenuLinks } from "./menu";
 import { asSource, attachment, feedEncoding, keyFor, menuPath, siteUrl, source } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
@@ -30,7 +30,7 @@ export function discover(
   function queue(target: string, priority: number) {
     if (target === key) return;
     if (version && priority <= 6) queueRevision(target, version, priority);
-    else enqueue.run(target, priority, target);
+    else enqueue.run(target, navigationPriority(target, priority), target);
   }
   function add(value: string | undefined, priority: number) {
     if (!value || value.startsWith("#")) return;

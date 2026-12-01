@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { load, type CheerioAPI } from "cheerio";
 import { db, lookup, queueRevision, queueWriter, transaction, type Resource } from "./db";
 import { asSource, menuPath, siteUrl, source } from "./urls";
@@ -8,6 +9,24 @@ const articleMenu = /^\/(english|german)\/menu\/menu\.php\?ancRel=1&content=/;
 const scrollScript =
   /<script type="text\/javascript">anchorRefresh\('a([1-9]\d*)'\);<\/script>(?=<\/body>)/;
 export const highlight = 'style="color:#ef0000;font-weight:bold;"';
+
+// The first left frame shows the captured root menu. styles.js then opens
+// the selected tree. Keep that second response and all unique assets urgent.
+// Sample both transient addresses of the same article together so independent
+// Chrome comparisons keep completing while the rest wait behind new content.
+export function navigationPriority(key: string, priority: number) {
+  const match =
+    /^(\/(?:english\.php|index\.php|(?:english|german)\/menu\/menu\.php))\?content=\.\.%2F(content%2F(103[13])%2F[\w.%+-]+\.html?)&id=$/.exec(
+      key,
+    );
+  if (!match) return priority;
+  const [, template, encoded, language] = match;
+  if (template.includes("english") !== (language === "1033")) return priority;
+  const article = new URLSearchParams("p=%2F" + encoded).get("p")!;
+  if (createHash("sha256").update(article).digest()[0] < 32) return priority;
+  if (lookup(template)?.status !== 200 || lookup(article)?.status !== 200) return priority;
+  return Math.max(priority, 60);
+}
 
 export function articleMenuKey(pathname: string, article: string) {
   return pathname + "?" + new URLSearchParams({ ancRel: "1", content: "../.." + article, id: "" });

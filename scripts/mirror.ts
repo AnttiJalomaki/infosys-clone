@@ -92,14 +92,21 @@ function sourceBackoff(error: unknown, seconds: number) {
     });
   }
 }
-async function rules(origin = source) {
+async function rules(origin = source, reserved = false) {
   const url = new URL("/robots.txt", origin);
   const key = keyFor(url);
   const prior = lookup(key);
   const stale = !prior || Date.now() - Date.parse(prior.captured.replace(" ", "T") + "Z") > day;
+  if (stale && !reserved) {
+    const previous = prior && robotsParser(url.href, await readText(prior)).getCrawlDelay(agent);
+    await reserveRequest(Math.max(1000, (previous || 5) * 1000));
+  }
+  const started = Date.now();
   const r = await getResource(key, false, stale);
   const parser = robotsParser(url.href, r.status === 200 ? await readText(r) : "");
   const delay = Math.max(1000, (parser.getCrawlDelay(agent) || 0) * 1000);
+  if (stale)
+    transaction(() => setTime("crawl-next", Math.max(started + delay, settingTime("crawl-next"))));
   return { parser, delay, at: Date.parse(r.captured.replace(" ", "T") + "Z"), fetched: stale };
 }
 
@@ -169,6 +176,49 @@ function claim(delay: number, indexOnly: boolean) {
   });
 }
 
+type Claimed = Extract<ReturnType<typeof claim>, { key: string }>;
+
+type Policy = Awaited<ReturnType<typeof rules>>;
+async function capture(task: Claimed, policy: Policy | Promise<Policy>) {
+  const target = asSource(task.key);
+  const { key, attempts, version } = task;
+  let lease = task.leaseUntil;
+  const heartbeat = setInterval(() => {
+    try {
+      lease = renewCrawlLease(key, lease, version);
+    } catch (error) {
+      console.error("Could not renew the capture lease for", key, String(error));
+    }
+  }, crawlLeaseMs / 3);
+  try {
+    if ((await policy).parser.isAllowed(target.href, agent) === false) {
+      transaction(() => {
+        db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
+        db().prepare("DELETE FROM queue WHERE key=?").run(key);
+      });
+      return;
+    }
+    const r = await getResource(key, false, version || false);
+    finishCapture(key);
+    console.log(r.status, r.size, key);
+  } catch (error) {
+    const seconds = Math.max(
+      Math.min(86400, 30 * 2 ** Math.min(attempts, 12)),
+      error instanceof SourceError ? error.retryAfter : 0,
+    );
+    db()
+      .prepare(
+        `UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=? AND available=?
+        AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`,
+      )
+      .run(Date.now() + seconds * 1000, String(error), key, lease, version ?? null);
+    sourceBackoff(error, seconds);
+    console.error(String(error));
+  } finally {
+    clearInterval(heartbeat);
+  }
+}
+
 async function crawl(indexOnly: boolean, limit: number, watch = false) {
   seed();
   const fullCrawl = !indexOnly && limit === Infinity;
@@ -180,9 +230,19 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
   let robots = await rules(),
     count = 0;
   let downloadRules: Awaited<ReturnType<typeof rules>> | undefined;
+  async function downloadPolicy() {
+    if (!downloadRules || Date.now() - downloadRules.at > day) {
+      downloadRules = await rules(downloadSource, true);
+      if (downloadRules.fetched) await reserveRequest(Math.max(robots.delay, downloadRules.delay));
+    }
+    if (downloadRules.delay > robots.delay) deferNextRequest(downloadRules.delay);
+    return downloadRules;
+  }
   let nextIndexCheck = settingTime("sitemaps-checked") + day;
   let checkWhenIdle = true;
+  const transfers = new Set<Promise<void>>();
   while (count < limit) {
+    if (transfers.size >= 4) await Promise.race(transfers);
     if (Date.now() - robots.at > day) robots = await rules();
     if (fullCrawl && Date.now() >= nextIndexCheck) {
       try {
@@ -196,10 +256,20 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
     }
     const task = claim(robots.delay, indexOnly);
     if ("wait" in task) {
-      await wait(task.wait);
+      // A completed transfer can discover work before the next outstanding lease expires.
+      const timer = new AbortController();
+      try {
+        await Promise.race([wait(task.wait, undefined, { signal: timer.signal }), ...transfers]);
+      } finally {
+        timer.abort();
+      }
       continue;
     }
     if (!task.key) {
+      if (transfers.size) {
+        await Promise.race(transfers);
+        continue;
+      }
       if (fullCrawl && checkWhenIdle) {
         console.log(
           watch ? "Idle sitemap check" : "Closing sitemap check",
@@ -214,63 +284,27 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
       await wait(Math.min(30_000, Math.max(1000, nextIndexCheck - Date.now())));
       continue;
     }
-    const { key, attempts, version } = task;
-    let lease = task.leaseUntil;
-    const heartbeat = setInterval(() => {
-      try {
-        lease = renewCrawlLease(key, lease, version);
-      } catch (error) {
-        console.error("Could not renew the capture lease for", key, String(error));
-      }
-    }, crawlLeaseMs / 3);
+    const policy = asSource(task.key).origin === downloadSource ? downloadPolicy() : robots;
     checkWhenIdle = true;
-    try {
-      const target = asSource(key);
-      let policy = robots;
-      if (target.origin === downloadSource) {
-        if (!downloadRules || Date.now() - downloadRules.at > day) {
-          downloadRules = await rules(downloadSource);
-          if (downloadRules.fetched) {
-            const delay = Math.max(robots.delay, downloadRules.delay);
-            deferNextRequest(delay);
-            await reserveRequest(delay);
-          }
-        }
-        if (downloadRules.delay > robots.delay) deferNextRequest(downloadRules.delay);
-        policy = downloadRules;
-      }
-      if (policy.parser.isAllowed(target.href, agent) === false) {
-        transaction(() => {
-          db().prepare("DELETE FROM revalidations WHERE key=?").run(key);
-          db().prepare("DELETE FROM queue WHERE key=?").run(key);
-        });
-        continue;
-      }
-      const r = await getResource(key, false, version || false);
-      finishCapture(key);
-      console.log(r.status, r.size, key);
-    } catch (error) {
-      const seconds = Math.max(
-        Math.min(86400, 30 * 2 ** Math.min(attempts, 12)),
-        error instanceof SourceError ? error.retryAfter : 0,
-      );
-      db()
-        .prepare(
-          `UPDATE queue SET attempts=attempts+1,available=?,error=? WHERE key=? AND available=?
-          AND (SELECT version FROM revalidations WHERE key=queue.key) IS ?`,
-        )
-        .run(Date.now() + seconds * 1000, String(error), key, lease, version ?? null);
-      sourceBackoff(error, seconds);
-      console.error(String(error));
-    } finally {
-      clearInterval(heartbeat);
-    }
+    const transfer = capture(task, policy).finally(() => transfers.delete(transfer));
+    transfers.add(transfer);
+    // Reserve the first download-host requests before claiming another start
+    // slot. The subsequent file transfer can run alongside later requests.
+    if (policy instanceof Promise) await policy.catch(() => {});
     count++;
   }
+  await Promise.all(transfers);
 }
 
 const [command, arg, ...rest] = process.argv.slice(2);
 switch (command) {
+  case "snapshots": {
+    const { collectPublicArchives } = await import("./public-archives");
+    const totals = await collectPublicArchives();
+    console.log(JSON.stringify(totals));
+    if (totals.indexErrors) process.exitCode = 1;
+    break;
+  }
   case "check": {
     const blobs = db()
       .prepare("SELECT digest, min(size) AS lo, max(size) AS hi FROM resources GROUP BY digest")
@@ -369,7 +403,7 @@ switch (command) {
   }
   default:
     console.error(
-      "bun run mirror index | crawl [--limit N] | watch | status | check | reindex | import DIRECTORY | get /path ...",
+      "bun run mirror index | crawl [--limit N] | watch | snapshots | status | check | reindex | import DIRECTORY | get /path ...",
     );
     process.exitCode = 2;
 }

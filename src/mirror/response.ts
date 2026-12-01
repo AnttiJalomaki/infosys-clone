@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileOf, lookup, queueWriter, type Resource } from "./db";
 import { getResource, isText, Missing, readText, SourceError } from "./store";
 import { navigation } from "./navigation";
+import { navigationPriority } from "./menu";
 import { searchResponse } from "./search";
 import {
   asSource,
@@ -140,7 +141,7 @@ export async function serve(request: Request) {
     if (nav !== undefined) {
       // Serve the captured tree immediately. The crawler can still record and
       // independently compare the publisher's response at this exact address.
-      if (!offline) queueWriter().run(key, 30, key);
+      if (!offline) queueWriter().run(key, navigationPriority(key, 30), key);
       const localized = localize(nav, "text/html", url.origin);
       const result = textResponse(localized);
       const templateType = lookup(url.pathname)?.type;

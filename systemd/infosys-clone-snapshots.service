@@ -1,0 +1,9 @@
+[Unit]
+Description=Import published Beckhoff responses from public web archives
+ConditionPathExists=%h/code/beckhoff/infosys-clone/data/mirror.sqlite
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/beckhoff/infosys-clone
+ExecStart=%h/.bun/bin/bun run mirror snapshots
+Nice=10

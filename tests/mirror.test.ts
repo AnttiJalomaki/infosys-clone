@@ -35,6 +35,63 @@ test("an isolated offline archive", async (t) => {
   const request = (url: string, options?: RequestInit) => serve(new Request(local + url, options));
   const check = (key: string) => responsePair(key, local, "archive", false);
 
+  await t.test(
+    "snapshot imports yield to live captures, leases and new sitemap dates",
+    async () => {
+      const sql = db();
+      const key = "/content/1033/bulk/one.html";
+      const snapshot = {
+        sourceUrl: "https://infosys.beckhoff.com" + key,
+        archiveUrl: "https://web.archive.org/example",
+        snapshotAt: "2026-08-03T00:00:00Z",
+        lastModified: "Sun, 02 Aug 2026 13:15:00 GMT",
+        payloadSha1: "A".repeat(32),
+      };
+      const insert = () =>
+        archive(
+          key,
+          Readable.from(["<html><title>Bulk</title></html>"]),
+          "text/html",
+          200,
+          null,
+          undefined,
+          undefined,
+          snapshot,
+        );
+      sql.prepare("INSERT INTO sitemap VALUES(?,?)").run(key, "2026-08-03");
+      await assert.rejects(insert);
+      sql.prepare("UPDATE sitemap SET lastmod=? WHERE key=?").run("2026-08-02", key);
+      sql
+        .prepare("INSERT INTO queue(key,priority,available) VALUES(?,50,?)")
+        .run(key, Date.now() + 60000);
+      await assert.rejects(insert);
+      sql.prepare("UPDATE queue SET available=0 WHERE key=?").run(key);
+      const original = await insert();
+      assert.ok(sql.prepare("SELECT 1 FROM indexed_articles WHERE key=?").get(key));
+      const pending = sql.prepare("SELECT version FROM revalidations WHERE key=?").get(key)!;
+      await archive(
+        key,
+        Readable.from(["<html><title>Live revision</title></html>"]),
+        "text/html",
+        200,
+        null,
+        String(pending.version),
+      );
+      const live = lookup(key)!;
+      assert.notEqual(original.digest, live.digest);
+      assert.equal((await insert()).digest, live.digest);
+      const proof = sql.prepare("SELECT * FROM public_snapshots WHERE key=?").get(key)!;
+      assert.equal(proof.snapshot_digest, original.digest);
+      assert.equal(proof.origin_digest, live.digest);
+      assert.ok(proof.confirmed_at);
+      assert.equal(
+        sql.prepare("SELECT version FROM revalidations WHERE key=?").get(key),
+        undefined,
+      );
+      sql.prepare("DELETE FROM sitemap WHERE key=?").run(key);
+    },
+  );
+
   await t.test("the file endpoint releases a download when its HTTP client has already left", async () => {
     const { default: siteFile } = await import("../src/pages/api/site-file");
     const key = "/connection.bin";

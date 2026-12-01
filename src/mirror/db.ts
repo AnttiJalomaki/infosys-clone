@@ -24,6 +24,11 @@ export function db() {
       WHERE key NOT GLOB '*.htm' AND key NOT GLOB '*.html';
     CREATE TABLE IF NOT EXISTS revalidations (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS public_snapshots (
+      key TEXT PRIMARY KEY, source_url TEXT NOT NULL, archive_url TEXT NOT NULL,
+      snapshot_at TEXT NOT NULL, last_modified TEXT NOT NULL, payload_sha1 TEXT NOT NULL,
+      snapshot_digest TEXT NOT NULL, confirmed_at TEXT, origin_digest TEXT
+    );
     CREATE TABLE IF NOT EXISTS menu_sources (source_key TEXT PRIMARY KEY, node_key TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS menu_sources_by_node ON menu_sources(node_key);
     CREATE TABLE IF NOT EXISTS menu_occurrences (
@@ -34,6 +39,7 @@ export function db() {
       available INTEGER NOT NULL DEFAULT 0, error TEXT
     );
     CREATE INDEX IF NOT EXISTS queue_priority ON queue(priority, available);
+    CREATE INDEX IF NOT EXISTS queue_fifo ON queue(priority);
     CREATE VIRTUAL TABLE IF NOT EXISTS articles USING fts5(key UNINDEXED, title, body, tokenize='unicode61 remove_diacritics 2');
     CREATE TABLE IF NOT EXISTS indexed_articles (key TEXT PRIMARY KEY, article_rowid INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -165,6 +171,9 @@ export function statistics() {
     sitemapDownloads: Number(counts.downloads),
     storedPages: Number(counts.storedPages),
     storedDownloads: Number(counts.storedDownloads),
+    pagesAwaitingSnapshotConfirmation: one(
+      "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL",
+    ),
     sourceRedirects: Number(counts.redirects),
     unavailableSitemapUrls: Number(counts.unavailable),
     archivedResources: one("SELECT count(*) n FROM resources WHERE status BETWEEN 200 AND 399"),

@@ -16,11 +16,13 @@ Avaa [paikallinen InfoSys](http://127.0.0.1:3080/). Kehityspalvelin käynnistyy 
 
 ## Sivujen tallennus
 
-Beckhoff julkaisee TwinCAT 2:n ohjeita myös CHM-paketteina. Kummankin kielen Art-Net-paketista löytyi 18 nykyisen verkkokäsikirjan 23 artikkelipolusta. Kaikkien 18 artikkelin HTML erosi verkkoversiosta. Siksi tämä kopio tallentaa HTML:n ja sen käyttämät kuvat suoraan julkisen sivuston osoitteista. [Beckhoffin englanninkieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1033/chm) · [Saksankieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1031/chm)
+Beckhoff julkaisee TwinCAT 2:n ohjeita myös CHM-paketteina. Kummankin kielen Art-Net-paketista löytyi 18 nykyisen verkkokäsikirjan 23 artikkelipolusta. Kaikkien 18 artikkelin HTML erosi verkkoversiosta. Paikallinen kopio käyttää julkisesta InfoSysistä tallennettuja verkkovastauksia. [Beckhoffin englanninkieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1033/chm) · [Saksankieliset CHM-paketit](https://download.beckhoff.com/download/software/twincat/TwinCAT2/InfoSystem/1031/chm)
 
-Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Artikkelin avaamiseen tarvittavat kehys- ja valikkosivut ladataan artikkelin yhteydessä. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
+Ensimmäinen vierailu tallentaa tarvittavat vastaukset koneelle. Erillinen lataaja käy läpi julkiset sivukartat sekä artikkeleista ja valikoista löytyvät linkit, kuvat, tyylit ja liitteet. Lataaja asettaa etusijalle myös artikkelin toisen kieliversion, kun se löytyy Beckhoffin sivukartasta. Lataaja lukee lähdepalvelimen hakuvälin, jatkaa keskeytyksen jälkeen SQLite-jonosta ja yrittää tilapäisesti epäonnistunutta latausta myöhemmin uudelleen. Samansisältöiset tiedostot käyttävät yhteistä SHA-256-tiivisteellä nimettyä kopiota.
 
-Lataaja hakee sivukartassa julkaistut käsikirjojen etusivut ennen tavallisten artikkelilinkkien läpikäyntiä. Näin myös vielä latautumassa olevan käsikirjan nimi löytyy paikallisella haulla heti, kun sen etusivu on tallessa.
+Lataaja hakee sivukartassa julkaistut käsikirjojen etusivut ennen tavallisten artikkelilinkkien läpikäyntiä. Näin myös vielä latautumassa olevan käsikirjan nimi löytyy paikallisella haulla heti, kun sen etusivu on tallessa. Artikkelin omat kuvat ja avattu valikko saavat etusijan. Paikallinen palvelin osaa näyttää artikkelin kehykset ja ensimmäisen valikkonäkymän tallennetuista sivupohjista. Lataaja tarkistaa osan näistä osoitepareista heti ja loput uusien sivujen jälkeen. Hidas tiedostosiirto voi jatkua taustalla, kun seuraavan pyynnön hakuväli on kulunut.
+
+Erätuonti hakee myös Beckhoffin julkisia HTML-vastauksia Internet Archiven ja Common Crawlin tallenteista. Se tarkistaa alkuperäisen osoitteen, HTTP-tilan, sisällön tiivisteen ja tallennusajan. Beckhoffin vastauksen `Last-Modified`-päivän täytyy vastata nykyisen sivukartan päivää. Tallenteen pitää olla tätä päivää uudempi. Hyväksytty artikkeli avautuu heti ja tulee paikalliseen hakuun. Lataaja tarkistaa sen myöhemmin suoraan Beckhoffilta ja säilyttää tiedon molempien versioiden tiivisteistä. Kenttä `pagesAwaitingSnapshotConfirmation` kertoo, kuinka monta tuoduista sivuista odottaa vielä suoraa tarkistusta. [Common Crawlin aineisto](https://commoncrawl.org/get-started) · [Internet Archiven CDX-hakemisto](https://github.com/internetarchive/wayback/tree/master/wayback-cdx-server)
 
 Suuri liite tallentuu levylle osissa. Lataaja odottaa seuraavaa dataa 90 sekuntia ja pitää tiedoston varattuna koko siirron ajan. Tiedosto tulee paikallisesti ladattavaksi, kun siirto on valmistunut. Esimerkiksi TwinCATin pikaohjeessa on linkki 2,20 gigatavun InfoSys-asennuspakettiin. [Pikaohjeen lataussivu](https://infosys.beckhoff.com/content/1033/tcquickstart/5281649931.html)
 
@@ -32,6 +34,7 @@ Artikkelissa linkitetty esimerkkiprojekti tai muu liite ladataan artikkelin yhte
 
 ```sh
 bun run mirror index
+bun run mirror snapshots
 bun run mirror crawl
 ```
 
@@ -85,7 +88,7 @@ Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCa
 Tässä hakemistorakenteessa käyttäjäkohtaiset systemd-palvelut pitävät sivuston ja lataajan käynnissä. Ajastin käynnistää kokoelman vertailut 15 minuutin välein. Chrome tarkistaa sivut sekä 1366 × 900 että 390 × 844 pikselin ikkunassa. Kummallakin koolla on oma tarkistusraporttinsa ja jatkokohtansa. Tilanteen näkee seuraavilla komennoilla.
 
 ```sh
-systemctl --user status infosys-clone-web infosys-clone-crawl infosys-clone-audit.timer
+systemctl --user status infosys-clone-web infosys-clone-crawl infosys-clone-snapshots.timer infosys-clone-audit.timer
 journalctl --user -u infosys-clone-crawl -f
 cat reports/corpus/summary.json reports/corpus-mobile/summary.json
 ```
@@ -93,6 +96,7 @@ cat reports/corpus/summary.json reports/corpus-mobile/summary.json
 Toisessa samanrakenteisessa työpuussa palvelut voi ottaa käyttöön näin.
 
 ```sh
-systemctl --user link "$PWD/systemd/infosys-clone-audit.service" "$PWD/systemd/infosys-clone-audit-mobile.service"
-systemctl --user enable --now "$PWD/systemd/infosys-clone-web.service" "$PWD/systemd/infosys-clone-crawl.service" "$PWD/systemd/infosys-clone-audit.timer"
+systemctl --user link "$PWD/systemd/infosys-clone-audit.service" "$PWD/systemd/infosys-clone-audit-mobile.service" "$PWD/systemd/infosys-clone-snapshots.service"
+systemctl --user enable --now "$PWD/systemd/infosys-clone-web.service" "$PWD/systemd/infosys-clone-crawl.service" "$PWD/systemd/infosys-clone-audit.timer" "$PWD/systemd/infosys-clone-snapshots.timer"
+systemctl --user start --no-block infosys-clone-snapshots.service
 ```
