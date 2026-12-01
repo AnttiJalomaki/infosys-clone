@@ -6,6 +6,7 @@ import { chromium, type Frame, type Page } from "playwright-core";
 import { compare, screenshot } from "./pixels";
 import { DatabaseSync } from "node:sqlite";
 import { db, lookup, queueWriter, transaction } from "../src/mirror/db";
+import { loadErrorMarkup, observeErrorNavigation } from "./error-navigation";
 import { rendersAsPage, responsePair } from "./responses";
 import { originalResponses, signature } from "./reference";
 import {
@@ -250,21 +251,13 @@ function watch(page: Page, origin: string) {
   });
   return { errors, documents };
 }
-async function pagePair(key: string) {
-  if (warmContext) {
-    const preload = await warmContext.newPage();
-    try {
-      await ready(preload, local + key);
-    } finally {
-      await preload.close();
-    }
-  }
+async function pagePair(key: string, load = ready) {
   const ref = await originContext.newPage(),
     test = await cloneContext.newPage();
   const original = watch(ref, source),
     clone = watch(test, local);
   try {
-    await Promise.all([ready(ref, source + key), ready(test, local + key)]);
+    await Promise.all([load(ref, source + key), load(test, local + key)]);
     const a = content(ref, key),
       b = content(test, key);
     const [da, dbox, ta, tb, expectedFiles, actualFiles] = await Promise.all([
@@ -357,6 +350,84 @@ async function pagePair(key: string) {
   }
 }
 
+async function checkPage(key: string, status?: number) {
+  if (status === 404 || status === 410) {
+    if (warmContext) await observeErrorNavigation(warmContext, local + key);
+    const [original, clone] = await Promise.all([
+      observeErrorNavigation(originContext, source + key, raw.trace),
+      observeErrorNavigation(cloneContext, local + key),
+    ]);
+    const { sources, ...sourceNavigation } = original;
+    const localNavigation = { outcome: clone.outcome, steps: clone.steps, scripts: clone.scripts };
+    const navigation = { original: sourceNavigation, local: localNavigation };
+    const missing = Object.entries(sources)
+      .filter(([, sig]) => !sig)
+      .map(([url]) => url);
+    if (missing.length) return { key, passed: false, waitingFor: missing, navigation };
+    if (
+      original.outcome === "limit" ||
+      JSON.stringify(sourceNavigation) !== JSON.stringify(localNavigation)
+    )
+      return {
+        key,
+        passed: false,
+        error: "Error document navigation differs or exceeds the observation limit",
+        navigation,
+      };
+    if (original.outcome === "repeated") {
+      const documents = [];
+      const scripts = [];
+      const addresses = new Set(original.steps.map((step) => step.url));
+      const observed = [...addresses, ...original.scripts];
+      if (observed.some((url) => !url.startsWith("/") || url.startsWith("//")))
+        return { key, passed: false, error: "Error document left the site", navigation };
+      for (const address of original.scripts) {
+        const reply = await responsePair(address, local, reference, false);
+        if (reply.waitingFor)
+          return { key, passed: false, waitingFor: reply.waitingFor, navigation };
+        const { sources: scriptSources, ...script } = reply;
+        Object.assign(sources, scriptSources);
+        scripts.push(script);
+      }
+      for (const address of addresses) {
+        const reply = await responsePair(address, local, reference, false);
+        const view = await pagePair(address, loadErrorMarkup);
+        if (reply.waitingFor || view.waitingFor)
+          return {
+            key,
+            passed: false,
+            waitingFor: [...new Set([...(reply.waitingFor ?? []), ...(view.waitingFor ?? [])])],
+            navigation,
+          };
+        const { sources: bodySources, ...body } = reply;
+        const { sources: pageSources, ...markup } = view;
+        Object.assign(sources, bodySources, pageSources);
+        documents.push({ url: address, response: body, markup });
+      }
+      return {
+        key,
+        kind: "repeating-error-document",
+        navigation,
+        markupRendering: "scripts-disabled-during-load",
+        documents,
+        scripts,
+        sources,
+        passed:
+          scripts.every((script) => script.passed) &&
+          documents.every(({ response, markup }) => response.passed && markup.passed),
+      };
+    }
+  } else if (warmContext) {
+    const preload = await warmContext.newPage();
+    try {
+      await ready(preload, local + key);
+    } finally {
+      await preload.close();
+    }
+  }
+  return pagePair(key);
+}
+
 const code = createHash("sha256");
 async function hashSources(dir: string, includeAssets = false) {
   for (const name of (await readdir(dir, { withFileTypes: true })).sort((a, b) =>
@@ -417,8 +488,9 @@ try {
       error?: string;
     };
     try {
-      item = rendersAsPage(key, lookup(keyFor(asSource(key))))
-        ? await pagePair(key)
+      const resource = lookup(keyFor(asSource(key)));
+      item = rendersAsPage(key, resource)
+        ? await checkPage(key, resource?.status)
         : await responsePair(key, local, reference, warm);
     } catch (error) {
       if (!browser.isConnected()) throw error;

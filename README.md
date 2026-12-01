@@ -64,6 +64,8 @@ Julkiseen sivustoon vertaava Chrome lisää löytämänsä uudet osoitteet latau
 
 Kokoelman tarkistus toistaa Beckhoffin alkuperäiset sivut Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se tarkistaa myös dokumenttipyynnön HTTP-tilan. Beckhoffin 404- ja 410-sivuista tarkistetaan sekä virhekoodi että ulkoasu. Liitelinkeistä tarkistetaan paikallinen kohdeosoite, kohdeikkuna ja mahdollinen latausnimi. Sivu odottaa tarkistuksessa, kunnes sen linkittämät liitteet on tallennettu. Kuvista, tyyleistä, skripteistä ja muista tiedostoista verrataan mediatyyppiä, pituutta ja SHA-256-tiivistettä. Tekstitiedostossa sallittu muunnos on sivuston omien linkkien ohjaus paikalliseen osoitteeseen. Uudelleenohjauksista verrataan lisäksi kohdeosoitetta.
 
+Joidenkin vanhojen kieliosoitteiden virhesivu lataa itsensä toistuvasti. Tarkistin vertaa kummankin Chromen osoitteita ja HTTP-tiloja siihen asti, kun sama virhe on toistunut kolmesti peräkkäin. Sitten se tarkistaa ladattujen dokumenttien ja skriptien tavut ja vertaa virhesivun ulkoasua niin, että sivun skriptit ovat latauksen ajan pois käytöstä. Raportissa nämä tapaukset tunnistaa arvosta `repeating-error-document`.
+
 Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `awaitingSitemapCapture` laskee puuttuvat sivukarttaosoitteet ja `awaitingLinkedCapture` muista linkeistä löytyneet puuttuvat osoitteet. `awaitingRevalidation` laskee tallennetut osoitteet, joiden päivitys odottaa lähdevastausta. `awaitingPageDependencies` kertoo, montako tallennettua sivua odottaa vielä esimerkiksi kuvaa tai valikkoa. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
 
 ## Tämän työaseman palvelut
