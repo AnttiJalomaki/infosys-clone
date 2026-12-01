@@ -29,7 +29,15 @@ export default async function siteFile(req: NextApiRequest, res: NextApiResponse
   try {
     await response.body.pipeTo(Writable.toWeb(res));
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ERR_STREAM_PREMATURE_CLOSE"))
-      throw error;
+    // Seeking a video or cancelling a download closes the current byte range.
+    if (
+      res.destroyed &&
+      error instanceof Error &&
+      (error.name === "AbortError" ||
+        ("code" in error &&
+          ["ERR_STREAM_PREMATURE_CLOSE", "ECONNRESET"].includes(String(error.code))))
+    )
+      return;
+    throw error;
   }
 }
