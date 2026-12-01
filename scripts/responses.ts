@@ -10,6 +10,7 @@ import {
   documentPath,
   downloadMount,
   downloadSource,
+  feedEncoding,
   keyFor,
   localPath,
   siteUrl,
@@ -18,7 +19,7 @@ import { signature } from "./reference";
 
 export function rendersAsPage(key: string, resource?: Resource) {
   const url = asSource(key);
-  if (url.origin === downloadSource) return false;
+  if (url.origin === downloadSource || feedEncoding(key)) return false;
   const { pathname } = url;
   if (!resource) return documentPath.test(pathname) || !pathname.includes(".");
   if (resource.status >= 300 && resource.status < 400) return false;
@@ -74,12 +75,13 @@ async function expectedBody(
 
 export async function responsePair(key: string, local: string, reference: string, warm: boolean) {
   const upstream = asSource(key);
-  const storedKey = keyFor(upstream);
+  const encoding = feedEncoding(key);
+  const storedKey = encoding === "identity" ? key : keyFor(upstream);
   const resource = warm ? await getResource(storedKey) : lookup(storedKey);
   if (!resource) return { key, passed: false, waitingFor: [storedKey], sources: {} };
   const request = (url: string | URL, headers?: Record<string, string>) =>
     fetch(url, {
-      headers: { "accept-encoding": "identity", ...headers },
+      headers: { "accept-encoding": encoding ?? "identity", ...headers },
       redirect: "manual",
       signal: AbortSignal.timeout(180000),
     });
@@ -89,12 +91,14 @@ export async function responsePair(key: string, local: string, reference: string
     ? live.headers.get("content-type") || "application/octet-stream"
     : resource.type;
   const sourceLocation = live ? live.headers.get("location") : resource.location;
-  const actual = await request(local + key, { "x-infosys-offline": "1" });
+  const actual = await request(local + key.split("#", 1)[0], { "x-infosys-offline": "1" });
   const [expected, received] = await Promise.all([
     expectedBody(resource, live, sourceType, local),
     measureStream(actual),
   ]);
   const declaredSize = actual.headers.get("content-length");
+  const variesByEncoding = (actual.headers.get("vary") || "")
+    .toLowerCase().split(/\s*,\s*/).includes("accept-encoding");
   const file = !documentPath.test(upstream.pathname) && /\/[^/]+\.[^/.]+$/.test(upstream.pathname);
   const expectsSize = file && ![204, 304].includes(sourceStatus);
   const redirect = sourceStatus >= 300 && sourceStatus < 400;
@@ -128,6 +132,7 @@ export async function responsePair(key: string, local: string, reference: string
   return {
     key,
     kind,
+    ...(encoding ? { acceptEncoding: encoding } : {}),
     sourceStatus,
     localStatus: actual.status,
     ...(redirect ? { sourceLocation, localLocation: actual.headers.get("location") } : {}),
@@ -139,6 +144,7 @@ export async function responsePair(key: string, local: string, reference: string
     sha256: received.digest,
     passed:
       !waitingFor.length &&
+      (!encoding || variesByEncoding) &&
       sourceStatus === actual.status &&
       locationMatches &&
       (declaredSize === null ? !expectsSize : declaredSize === String(expected.size)) &&

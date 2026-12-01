@@ -4,6 +4,26 @@ export const downloadMount = "/_beckhoff-downloads";
 export const menuPath = /^\/(english|german)\/menu\/menu\.php$/i;
 export const wrapperPath = /^\/(english|index)\.php$/i;
 export const searchPage = "/search/default.aspx";
+const feedPath = /^\/content\/103[13]\/rss\/[^/?#]+\.xml(#identity)?$/i;
+
+// The publisher's gzip and identity RSS responses can contain different issues.
+// The fragment distinguishes the stored copies and never goes to the publisher.
+export function feedEncoding(key: string) {
+  const feed = feedPath.exec(key);
+  if (feed) return feed[1] ? "identity" : "gzip";
+}
+
+export function feedRequestKey(key: string, acceptEncoding: string | null) {
+  if (feedEncoding(key) !== "gzip") return key;
+  let wildcard = false;
+  for (const entry of (acceptEncoding || "").toLowerCase().split(",")) {
+    const [coding, quality = "1"] = entry.trim().split(/\s*;\s*q\s*=\s*/);
+    if (coding === "gzip") return Number(quality) > 0 ? key : key + "#identity";
+    if (coding === "*") wildcard = Number(quality) > 0;
+  }
+  return wildcard ? key : key + "#identity";
+}
+
 export function anonymousSearchReference(url: URL) {
   const pathname = url.pathname.toLowerCase();
   if (!pathname.startsWith("/search/")) return true;

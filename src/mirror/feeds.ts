@@ -13,11 +13,12 @@ export function rssReferences(key: string, type: string, body: string) {
   const $ = load(body, { xml: true });
   if (!$.root().children("rss").children("channel").length) return;
   const feed = asSource(key);
+  const ownKey = keyFor(feed);
   const targets = new Map<string, number>();
   function remember(url: URL, priority: number) {
     if (url.pathname.toLowerCase().startsWith("/search/")) return;
     const target = keyFor(url);
-    if (target !== key && priority < (targets.get(target) ?? Infinity))
+    if (target !== ownKey && priority < (targets.get(target) ?? Infinity))
       targets.set(target, priority);
   }
   for (const field of $(

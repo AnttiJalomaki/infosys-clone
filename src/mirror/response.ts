@@ -10,6 +10,8 @@ import {
   attachment,
   downloadMount,
   downloadSource,
+  feedEncoding,
+  feedRequestKey,
   keyFor,
   localPath,
   siteUrl,
@@ -132,7 +134,7 @@ export async function serve(request: Request) {
       url.pathname === downloadMount || url.pathname.startsWith(downloadMount + "/");
     if (publisher && siteUrl(url.pathname + url.search)?.origin !== downloadSource)
       return new Response(null, { status: 404 });
-    const key = keyFor(url);
+    const key = feedRequestKey(keyFor(url), request.headers.get("accept-encoding"));
     const stored = lookup(key);
     const nav = !stored ? await navigation(url, offline) : undefined;
     if (nav !== undefined) {
@@ -154,6 +156,7 @@ export async function serve(request: Request) {
       if (rewritten !== original) response = textResponse(rewritten, r.type, r.status);
     }
     response ??= storedResponse(r, request);
+    if (feedEncoding(key)) response.headers.set("vary", "Accept-Encoding");
     if (r.location && r.status >= 300 && r.status < 400) {
       const target = new URL(r.location, asSource(r.key));
       response.headers.set("location", siteUrl(target.href) ? localPath(target) : target.href);

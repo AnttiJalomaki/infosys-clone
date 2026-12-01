@@ -754,6 +754,55 @@ test("an isolated offline archive", async (t) => {
     assert.deepEqual(new Set(Object.keys(complete.sources)), new Set([key, ...keys]));
   });
 
+  await t.test("RSS readers receive the publisher's matching gzip or identity edition", async () => {
+    const { getResource } = await import("../src/mirror/store");
+    const key = "/content/1033/rss/editions.xml";
+    const identity = key + "#identity";
+    const xml = (label: string) => "<rss><channel><title>" + label + "</title></channel></rss>";
+    const source = "https://infosys.beckhoff.com" + key;
+    const fetched: string[] = [];
+    globalThis.fetch = async (input, options) => {
+      const req = new Request(input, options);
+      if (new URL(req.url).origin === local) return loopback(req);
+      assert.equal(req.url, source);
+      const encoding = req.headers.get("accept-encoding")!;
+      assert.ok(encoding === "gzip" || encoding === "identity");
+      fetched.push(encoding);
+      return new Response(xml(encoding), { headers: { "content-type": "application/xml" } });
+    };
+    try {
+      await getResource(key);
+      assert.equal(db().prepare("SELECT priority FROM queue WHERE key=?").get(identity)?.priority, 6);
+      assert.equal((await request(key, { headers: { "x-infosys-offline": "1" } })).status, 503);
+      await getResource(identity);
+      assert.deepEqual(fetched, ["gzip", "identity"]);
+      assert.notEqual(lookup(key)?.digest, lookup(identity)?.digest);
+      for (const [encoding, edition] of [
+        ["gzip, deflate, br, zstd", "gzip"],
+        ["*", "gzip"],
+        ["gzip;q=1", "gzip"],
+        ["identity", "identity"],
+        ["br", "identity"],
+        ["", "identity"],
+        ["*;q=1, gzip;q=0", "identity"],
+      ]) {
+        const reply = await request(key, {
+          headers: { "accept-encoding": encoding, "x-infosys-offline": "1" },
+        });
+        assert.equal(reply.headers.get("vary"), "Accept-Encoding");
+        assert.equal(await reply.text(), xml(edition));
+      }
+      for (const storedKey of [key, identity]) {
+        const offline = await check(storedKey);
+        assert.ok(offline.passed);
+        assert.deepEqual(Object.keys(offline.sources), [storedKey]);
+        assert.ok((await responsePair(storedKey, local, "live", false)).passed);
+      }
+    } finally {
+      globalThis.fetch = loopback;
+    }
+  });
+
   await t.test("a published news page refreshes its feed even when its sitemap date stays the same", async () => {
     const { refreshSitemaps } = await import("../scripts/sitemaps");
     const { newsPages } = await import("../src/mirror/feeds");
@@ -772,6 +821,7 @@ test("an isolated offline archive", async (t) => {
     await archive(page, Readable.from([body]), "text/html", 200, null, first);
     assert.equal(version(feed), first);
     await archive(feed, Readable.from([xml]), "application/xml", 200, null, first);
+    assert.equal(version(feed + "#identity"), first);
     assert.equal(version("/content/1031/rss/new.png"), first);
     assert.equal(version(page), undefined);
     await assert.rejects(refreshSitemaps(async () => new Response("unavailable", { status: 503 })));

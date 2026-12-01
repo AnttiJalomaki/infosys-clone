@@ -24,6 +24,7 @@ import {
   anonymousSearchReference,
   asSource,
   documentPath,
+  feedEncoding,
   keyFor,
   searchPage,
   siteUrl,
@@ -180,12 +181,14 @@ export async function requestSource(key: string, signal = AbortSignal.timeout(so
   const target = url.pathname.toLowerCase() === searchPage ? asSource(keyFor(url)) : url;
   if (!anonymousSearchReference(target))
     throw new Error("Search requests are served by the local index");
+  const encoding = feedEncoding(key);
   const response = await fetch(target, {
     redirect: "manual",
     cache: "no-store",
     signal,
     headers: {
       "user-agent": "InfoSys-LocalMirror/0.1 (+https://github.com/AnttiJalomaki/infosys-clone)",
+      ...(encoding ? { "accept-encoding": encoding } : {}),
     },
   });
   const { status, headers } = response;

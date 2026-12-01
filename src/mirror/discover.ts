@@ -5,7 +5,7 @@ import { newsLinkPriority, newsPages, rssReferences } from "./feeds";
 import { cssReferences, markupReferences } from "./links";
 import { parseSitemap } from "./sitemap";
 import { articleMenuKey, menuLinks, recordMenuLinks } from "./menu";
-import { asSource, attachment, keyFor, menuPath, siteUrl, source } from "./urls";
+import { asSource, attachment, feedEncoding, keyFor, menuPath, siteUrl, source } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
 // translated article exists. The published sitemap supplies that check offline.
@@ -92,6 +92,9 @@ export function discover(
   });
   const feed = rssReferences(key, type, body);
   if (feed) {
+    const encoding = feedEncoding(key);
+    if (encoding === "gzip") queue(key + "#identity", 6);
+    if (encoding === "identity") queue(keyFor(base), 6);
     for (const [target, priority] of feed) add(target, priority);
   } else if (/xml/.test(type)) {
     $("item > link, entry > id").each((_, el) => add($(el).text().trim(), 30));

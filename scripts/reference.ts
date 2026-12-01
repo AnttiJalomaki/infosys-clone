@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { BrowserContext, Page, Request } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
-import { anonymousSearchReference, keyFor, siteUrl } from "../src/mirror/urls";
+import { anonymousSearchReference, feedRequestKey, keyFor, siteUrl } from "../src/mirror/urls";
 
 export const signature = (r: Resource) => [r.status, r.type, r.digest, r.location || ""].join(" ");
 
@@ -111,7 +111,7 @@ export function originalResponses(context: BrowserContext, mode: string) {
           record(request, external.href, "");
         return route.abort("internetdisconnected");
       }
-      const key = keyFor(url);
+      const key = feedRequestKey(keyFor(url), request.headers()["accept-encoding"] ?? "gzip");
       const resource = lookup(key);
       if (!resource) {
         record(request, key, "");
