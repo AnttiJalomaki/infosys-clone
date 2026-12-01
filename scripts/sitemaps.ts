@@ -82,9 +82,15 @@ export async function refreshSitemaps(read: (key: string) => Promise<Response>) 
         JOIN sitemap_changes c ON n.key=c.key WHERE c.action IN ('added','changed');
       INSERT OR IGNORE INTO queue(key,priority) SELECT n.key,50 FROM next_sitemap n
         WHERE NOT EXISTS (SELECT 1 FROM resources r WHERE r.key=n.key);
-      DROP TABLE sitemap_changes;
-      DROP TABLE next_sitemap;
     `);
+    if (startedFrom !== undefined) {
+      sql.exec(`INSERT INTO queue(key,priority) SELECT c.key,24 FROM sitemap_changes c
+        WHERE c.action IN ('added','unlisted')
+          AND NOT EXISTS (SELECT 1 FROM resources r WHERE r.key=c.key)
+        ON CONFLICT(key) DO UPDATE SET priority=excluded.priority
+          WHERE queue.priority>excluded.priority`);
+    }
+    sql.exec("DROP TABLE sitemap_changes; DROP TABLE next_sitemap");
     queuePublishedNews(version);
     for (const map of maps.values()) {
       recordResource(map);
