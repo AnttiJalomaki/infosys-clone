@@ -22,6 +22,8 @@ export function compare(left: Buffer, right: Buffer) {
 export async function screenshot(page: Page) {
   // Native select arrows have different antialiasing in inactive windows.
   await page.bringToFront();
+  // Switching tabs can leave different links underlined in otherwise identical menus.
+  await page.mouse.move(0, 0);
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>
