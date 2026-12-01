@@ -28,6 +28,8 @@ Erätuonti hakee myös Beckhoffin julkisia HTML-sivuja sekä ZIP- ja PDF-liittei
 
 InfoSysissä linkitetyt `download.beckhoff.com`-tiedostot latautuvat rinnakkain ohjesivujen kanssa. Kummankin palvelimen pyynnöt noudattavat sen omaa `robots.txt`-tiedostoa ja tilapäistä odotusaikaa. Latauspalvelimelta voi olla siirtymässä kaksi liitettä samaan aikaan.
 
+Common Crawlin pakatun hakemiston tilalle lataaja voi lukea saman kokoelman julkisen CDX-hakemiston sivu kerrallaan. Jo luetun hakemistosivun tallenteet pääsevät tarkistukseen, vaikka palvelu aikakatkaisisi seuraavan sivun. Työaseman erätuonti yrittää epäonnistunutta hakemistoa uudelleen 15 minuutin kuluttua ja pidentää odotusta peräkkäisten virheiden jälkeen.
+
 Suuri liite tallentuu levylle osissa. Lataaja odottaa seuraavaa dataa 90 sekuntia ja pitää tiedoston varattuna koko siirron ajan. Tiedosto tulee paikallisesti ladattavaksi, kun siirto on valmistunut. Esimerkiksi TwinCATin pikaohjeessa on linkki 2,20 gigatavun InfoSys-asennuspakettiin. [Pikaohjeen lataussivu](https://infosys.beckhoff.com/content/1033/tcquickstart/5281649931.html)
 
 Artikkelin ja kansiokuvakkeen osoitteet voivat avata saman valikkopuun. Paikallinen palvelin löytää tallennetusta puusta Beckhoffin merkitsemän solmun ja säilyttää kansion korostuksen ja vierityskohdan. Näin tallennetun kansion voi avata myös ilman verkkoyhteyttä. Verkkokäytössä lataaja tarkistaa erikseen myös selaimessa avatun osoitteen alkuperäisen vastauksen.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,6 +34,49 @@ test("an isolated offline archive", async (t) => {
   });
   const request = (url: string, options?: RequestInit) => serve(new Request(local + url, options));
   const check = (key: string) => responsePair(key, local, "archive", false);
+
+  await t.test(
+    "a failed CDX page preserves earlier records and resumes from the immutable cache",
+    async () => {
+      const { readPublishedCdx } = await import("../scripts/public-archives");
+      await mkdir(path.join(directory, "public-indexes"), { recursive: true });
+      const row = (n: number) => ({
+        url: "https://infosys.beckhoff.com/content/1033/docs/" + n + ".html",
+        timestamp: "20261003000000",
+        status: "200",
+        digest: "A".repeat(32),
+        filename: "collection.warc.gz",
+      });
+      let failing = true,
+        firstReads = 0;
+      globalThis.fetch = async (input) => {
+        const u = new URL(new Request(input).url);
+        assert.equal(u.searchParams.get("url"), "infosys.beckhoff.com/*");
+        if (u.searchParams.has("showNumPages")) return Response.json({ pages: 2 });
+        if (u.searchParams.get("page") === "1")
+          return failing ? new Response("error", { status: 500 }) : Response.json(row(2));
+        firstReads++;
+        return Response.json(row(1));
+      };
+      const partial: string[] = [];
+      const read = () =>
+        readPublishedCdx("CC-MAIN-2026-01", true, async (rows) => {
+          partial.push(...rows.map((r) => r.url));
+        });
+      try {
+        await assert.rejects(read(), /HTTP 500/);
+        assert.deepEqual(partial, [row(1).url]);
+        failing = false;
+        assert.deepEqual(
+          (await read()).map((r) => r.url),
+          [row(1).url, row(2).url],
+        );
+        assert.equal(firstReads, 1);
+      } finally {
+        globalThis.fetch = loopback;
+      }
+    },
+  );
 
   await t.test("the final shared file opens both articles and follows redirects", async () => {
     const { lastFileToCapture } = await import("../src/mirror/page-files");

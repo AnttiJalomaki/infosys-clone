@@ -32,15 +32,15 @@ async function download(url: string, range?: [number, number], raw = false) {
     const options = {
       redirect: "error" as const,
       signal: AbortSignal.timeout(45_000),
-      decompress: !raw,
+      decompress: !raw && !range,
       headers: {
         "user-agent": "InfoSys-LocalMirror/0.1 (+https://github.com/AnttiJalomaki/infosys-clone)",
         ...(range ? { range: "bytes=" + range.join("-") } : {}),
-        ...(raw ? { "accept-encoding": "identity" } : {}),
+        ...(raw || range ? { "accept-encoding": "identity" } : {}),
       },
     };
     const response = await fetch(url, options);
-    if (response.status === 429 || response.status === 503) {
+    if ([429, 502, 503, 504].includes(response.status)) {
       const retry = response.headers.get("retry-after");
       const delay = Math.max(
         1000 * 2 ** attempt,
@@ -149,38 +149,80 @@ async function commonCrawlIndex(collection: string): Promise<SnapshotRecord[]> {
   return records;
 }
 
-async function publishedIndex(collection: string) {
+type PartialIndex = (records: SnapshotRecord[]) => Promise<void>;
+
+// A ZipNum query returns only its first page by default. Import a verified
+// first page even when the page-count endpoint or a later page is unavailable.
+export async function readPublishedCdx(
+  collection: string,
+  wholeHost: boolean,
+  partial: PartialIndex,
+) {
+  const base = new URL("https://index.commoncrawl.org/" + collection + "-index");
+  base.searchParams.set(
+    "url",
+    wholeHost ? "infosys.beckhoff.com/*" : "infosys.beckhoff.com/content/*",
+  );
+  base.searchParams.set("output", "json");
+  if (!wholeHost) {
+    base.searchParams.set("filter", "status:200");
+    base.searchParams.set("pageSize", "1");
+  }
+  const records: SnapshotRecord[] = [];
+  async function readPage(page: number) {
+    const url = new URL(base);
+    if (page || !wholeHost) url.searchParams.set("page", String(page));
+    const name = "cdx-" + collection + (wholeHost ? "-host-" : "-content-") + page;
+    const rows = await cached(name, async () => {
+      const body = (await download(url.href.replaceAll("*", "%2A"))).data.toString().trim();
+      if (!body) throw new Error("Empty Common Crawl index page");
+      const rows: SnapshotRecord[] = [];
+      for (const line of body.split("\n")) {
+        if (!line) continue;
+        const item = JSON.parse(line);
+        if (typeof item.url !== "string" || typeof item.timestamp !== "string")
+          throw new Error("Invalid Common Crawl index record");
+        if (item.status === "200" && item.filename && publishedKey(item)) rows.push(item);
+      }
+      return rows;
+    });
+    for (const row of rows) records.push(row);
+  }
+  try {
+    if (wholeHost) await readPage(0);
+    const count = new URL(base);
+    count.searchParams.set("showNumPages", "true");
+    const { pages } = JSON.parse((await download(count.href.replaceAll("*", "%2A"))).data.toString());
+    if (!Number.isSafeInteger(pages) || pages < 0 || (!pages && records.length))
+      throw new Error("Invalid Common Crawl page count");
+    for (let page = wholeHost ? 1 : 0; page < pages; page++) await readPage(page);
+  } catch (error) {
+    if (records.length) await partial(records);
+    throw error;
+  }
+  return records;
+}
+
+async function publishedIndex(collection: string, partial: PartialIndex) {
   try {
     return await commonCrawlIndex(collection);
   } catch (error) {
     console.warn(
       collection,
-      "compressed index unavailable, checking the CDX service:",
+      "compressed index unavailable, checking the host CDX index:",
       String(error),
     );
   }
-  const url = new URL("https://index.commoncrawl.org/" + collection + "-index");
-  url.search = new URLSearchParams({
-    url: "infosys.beckhoff.com/content/*",
-    output: "json",
-    filter: "status:200",
-    pageSize: "1",
-    showNumPages: "true",
-  }).toString();
-  const { pages } = JSON.parse((await download(url.href)).data.toString());
-  if (!Number.isSafeInteger(pages) || pages < 0) throw new Error("Invalid Common Crawl page count");
-  url.searchParams.delete("showNumPages");
-  const records: SnapshotRecord[] = [];
-  for (let page = 0; page < pages; page++) {
-    url.searchParams.set("page", String(page));
-    const body = (await download(url.href)).data.toString().trim();
-    for (const line of body.split("\n")) {
-      if (!line) continue;
-      const item = JSON.parse(line);
-      if (item.status === "200" && item.filename && publishedKey(item)) records.push(item);
-    }
+  try {
+    return await readPublishedCdx(collection, true, partial);
+  } catch (error) {
+    console.warn(
+      collection,
+      "host CDX index incomplete, checking the content prefix:",
+      String(error),
+    );
   }
-  return records;
+  return readPublishedCdx(collection, false, partial);
 }
 
 async function cached(name: string, get: () => Promise<SnapshotRecord[]>, maxAge = Infinity) {
@@ -361,7 +403,11 @@ export async function collectPublicArchives() {
       for (const { id } of collections) {
         if (!/^CC-MAIN-\d{4}-\d{2}$/.test(id) || id.slice(8, 12) < oldest) continue;
         await attempt(id, async () => {
-          await collect(await cached("publications-" + id, () => publishedIndex(id)), 4, id);
+          const importRecords = (records: SnapshotRecord[]) => collect(records, 4, id);
+          const records = await cached("publications-" + id, () =>
+            publishedIndex(id, importRecords),
+          );
+          await importRecords(records);
         });
       }
     }),
