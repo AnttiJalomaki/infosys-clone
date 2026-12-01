@@ -1,4 +1,6 @@
+import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import type { BrowserContext, Page, Request } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
@@ -125,6 +127,26 @@ export function originalResponses(context: BrowserContext, mode: string) {
       record(request, key, signature(resource));
       const headers: Record<string, string> = { "content-type": resource.type };
       if (resource.location) headers.location = resource.location;
+      if (request.resourceType() === "media" && resource.status === 200) {
+        // Chrome seeks within the original MP4 by byte position. Sending the
+        // whole file with HTTP 200 on a seek can return the first frame again.
+        headers["accept-ranges"] = "bytes";
+        const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers().range || "");
+        if (range && (range[1] || range[2])) {
+          const start = range[1] ? Number(range[1]) : Math.max(0, resource.size - Number(range[2]));
+          const end =
+            range[1] && range[2] ? Math.min(Number(range[2]), resource.size - 1) : resource.size - 1;
+          if (start > end || start >= resource.size)
+            return route.fulfill({
+              status: 416,
+              headers: { "content-range": "bytes */" + resource.size, "content-length": "0" },
+            });
+          headers["content-range"] = `bytes ${start}-${end}/${resource.size}`;
+          headers["content-length"] = String(end - start + 1);
+          const bytes = await buffer(createReadStream(fileOf(resource), { start, end }));
+          return route.fulfill({ status: 206, headers, body: bytes });
+        }
+      }
       return route.fulfill({
         status: resource.status,
         contentType: resource.type,

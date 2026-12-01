@@ -9,6 +9,7 @@ import { db, lookup, queueWriter, transaction } from "../src/mirror/db";
 import { loadErrorMarkup, observeErrorNavigation } from "./error-navigation";
 import { rendersAsPage, responsePair } from "./responses";
 import { originalResponses, signature } from "./reference";
+import { checkVideos } from "./video";
 import {
   anonymousSearchReference,
   asSource,
@@ -282,6 +283,9 @@ async function pagePair(key: string, load = ready) {
         "Frame or document mismatch: " + [expected.pathname, ta, actual.pathname, tb].join(" | "),
       );
     const geometry = JSON.stringify(da) === JSON.stringify(dbox);
+    const originalVideos = await checkVideos(a);
+    const localVideos = await checkVideos(b);
+    const videosMatch = JSON.stringify(originalVideos) === JSON.stringify(localVideos);
     let differing = 0,
       tiles = 0;
     const label =
@@ -337,9 +341,11 @@ async function pagePair(key: string, load = ready) {
       differingPixels: differing,
       linkedDownloads: expectedFiles.length,
       ...(linksMatch ? {} : { linkDifference: { expected: expectedFiles, actual: actualFiles } }),
+      ...(originalVideos.length || localVideos.length ? { videos: originalVideos } : {}),
+      ...(videosMatch ? {} : { localVideos }),
       originalErrors: [...original.errors],
       missing,
-      passed: geometry && !differing && !missing.length && statusMatches && linksMatch,
+      passed: geometry && !differing && !missing.length && statusMatches && linksMatch && videosMatch,
     };
   } catch (error) {
     const waitingFor = [...raw.trace(ref)].filter(([, v]) => !v).map(([k]) => k);
