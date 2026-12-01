@@ -5,8 +5,9 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dataDir, db, fileOf, lookup, transaction, type Resource } from "./db";
+import { indexArticle, pdfText } from "./search-index";
 import { discover } from "./discover";
-import { asSource } from "./urls";
+import { asSource, keyFor, searchPage } from "./urls";
 
 export const isText = (type: string) => /(?:^text\/|javascript|json|xml|svg\+xml)/i.test(type);
 export function decode(bytes: Buffer, type: string) {
@@ -52,6 +53,8 @@ export async function archive(
     const file = fileOf({ digest });
     await mkdir(path.dirname(file), { recursive: true });
     const text = isText(type) && status === 200 ? decode(await readFile(tmpFile), type) : undefined;
+    if (text !== undefined && /html/i.test(type) && !text.trim())
+      throw new Error("The origin returned an empty HTML document");
     if (
       text &&
       /<title>\s*(?:access denied|just a moment|ERROR: The request could not be satisfied)/i.test(
@@ -60,6 +63,10 @@ export async function archive(
     )
       throw new Error("The origin returned an error document");
     await rename(tmpFile, file);
+    const pdf =
+      status === 200 && key.startsWith("/content/") && type.startsWith("application/pdf")
+        ? await pdfText(file, key)
+        : undefined;
     transaction(() => {
       db()
         .prepare(
@@ -67,6 +74,7 @@ export async function archive(
         )
         .run(key, status, type, digest, size, location);
       if (text !== undefined) discover(key, type, text);
+      if (pdf) indexArticle(key, pdf.title, pdf.body);
       if (location) {
         const to = new URL(location, asSource(key));
         if (to.origin === asSource(key).origin) {
@@ -117,7 +125,11 @@ export async function getResource(
 }
 
 async function fetchResource(key: string) {
-  const response = await fetch(asSource(key), {
+  const url = asSource(key);
+  if (url.pathname.toLowerCase() === "/search/solrproxy.aspx")
+    throw new Error("Suggestions are served exclusively by the local search index");
+  const target = url.pathname.toLowerCase() === searchPage ? asSource(keyFor(url)) : url;
+  const response = await fetch(target, {
     redirect: "manual",
     cache: "no-store",
     signal: AbortSignal.timeout(90_000),

@@ -26,9 +26,9 @@ export function siteUrl(value: string, base: string | URL = source): URL | undef
 // The browser keeps it in its address. All occurrences share the same file.
 export function keyFor(url: URL): string {
   const params = new URLSearchParams(url.search);
-  if (url.pathname.startsWith("/content/") || url.pathname.toLowerCase() === searchPage) {
-    params.delete("id");
-  }
+  if (url.pathname.toLowerCase() === searchPage)
+    return searchPage + "?lg=" + (params.get("lg") === "de" ? "de" : "en");
+  if (url.pathname.startsWith("/content/") && /\.html?$/i.test(url.pathname)) params.delete("id");
   if (url.pathname === "/" && [...params.keys()].every((k) => k === "home" || k === "is_mobile"))
     return "/";
   params.sort();

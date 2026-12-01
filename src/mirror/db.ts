@@ -73,12 +73,26 @@ export function queueWriter() {
 
 export function statistics() {
   const one = (query: string) => Number(db().prepare(query).get()?.n ?? 0);
+  const counts = db()
+    .prepare(
+      `SELECT count(*) AS urls,
+    count(*) FILTER (WHERE html) AS pages, count(*) FILTER (WHERE NOT html) AS downloads,
+    count(*) FILTER (WHERE html AND status=200) AS storedPages,
+    count(*) FILTER (WHERE NOT html AND status=200) AS storedDownloads,
+    count(*) FILTER (WHERE status BETWEEN 300 AND 399) AS redirects,
+    count(*) FILTER (WHERE status IN (404,410)) AS unavailable
+    FROM (SELECT (s.key LIKE '%.html' OR s.key LIKE '%.htm') AS html,r.status
+          FROM sitemap s LEFT JOIN resources r ON r.key=s.key)`,
+    )
+    .get()!;
   return {
-    sitemapPages: one("SELECT count(*) n FROM sitemap"),
-    storedPages: one("SELECT count(*) n FROM sitemap JOIN resources USING(key) WHERE status=200"),
-    sourceRedirects: one(
-      "SELECT count(*) n FROM sitemap JOIN resources USING(key) WHERE status BETWEEN 300 AND 399",
-    ),
+    sitemapUrls: Number(counts.urls),
+    sitemapPages: Number(counts.pages),
+    sitemapDownloads: Number(counts.downloads),
+    storedPages: Number(counts.storedPages),
+    storedDownloads: Number(counts.storedDownloads),
+    sourceRedirects: Number(counts.redirects),
+    unavailableSitemapUrls: Number(counts.unavailable),
     archivedResources: one("SELECT count(*) n FROM resources WHERE status BETWEEN 200 AND 399"),
     sourceErrors: one("SELECT count(*) n FROM resources WHERE status>=400"),
     indexedArticles: one("SELECT count(*) n FROM indexed_articles"),

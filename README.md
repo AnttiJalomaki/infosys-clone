@@ -23,20 +23,13 @@ bun run mirror index
 bun run mirror crawl
 ```
 
-Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Viiden sekunnin hakuvälillä pelkkien artikkelien lataaminen kestää vähintään noin 18 vuorokautta. Valikot, kuvat ja liitteet kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
+Komento `bun run mirror status` näyttää sivukartan yksilöllisten osoitteiden määrän, tallennetut sivut ja jäljellä olevan jonon. Joulukuun 2026 alun sivukartoissa oli 309 381 yksilöllistä osoitetta. Niistä 300 233 johti HTML-sivuun ja 9 148 ladattavaan tiedostoon. Viiden sekunnin hakuvälillä sivukartan osoitteiden läpikäynti kestää vähintään noin 18 vuorokautta. Sivukartan ulkopuoliset valikot ja kuvat kasvattavat aikaa. [Julkinen sivukartta](https://infosys.beckhoff.com/sitemap.xml) · [Lähdepalvelimen hakuväli](https://infosys.beckhoff.com/robots.txt)
 
 Komento `bun run mirror check` tarkistaa tallennettujen tiedostojen pituudet ja SHA-256-tiivisteet. Arkiston sijainti on `data/`. Sen voi valita ympäristömuuttujalla `INFOSYS_DATA_DIR`. Komento `INFOSYS_OFFLINE=1 bun run start` käynnistää palvelimen lukemaan yksinomaan tallennettua sisältöä. Puuttuva tallenne saa HTTP-tilan 503. Git sisältää sovelluksen, lataajan ja tarkistustyökalut.
 
 ## Haku
 
-Paikallinen haku käyttää tallennettujen artikkelien SQLite FTS5 -indeksiä. Sen kattavuus kasvaa latauksen mukana. Beckhoffin oman hakuindeksin tulokset ja järjestyksen voi tallentaa tietylle hakusanalle. Esimerkiksi seuraavat komennot tallentavat englanninkielisen haun kaksi tulossivua ja saksankielisen haun ensimmäisen sivun.
-
-```sh
-bun run mirror search en TwinCAT 'pageLinks$ctl01$ctl00'
-bun run mirror search de EtherCAT
-```
-
-Tallennetut tulokset toimivat myös offline-tilassa. Jos haluat välittää uudet hakusanat ja tulossivun valinnat Beckhoffin julkiseen hakuun ja tallentaa vastaukset, käynnistä palvelin asetuksella `INFOSYS_LIVE_SEARCH=1`. Oletusasetuksella uusi haku tehdään koneen omasta indeksistä.
+Haku, tulosten sivutus, suodattimet ja täydennysehdotukset käyttävät yksinomaan tämän koneen SQLite FTS5 -indeksiä. Hakutulos avaa arkistossa olevan dokumentin. Indeksi kattaa tallennetut HTML-sivut ja PDF-tiedostot. Popplerin `pdftotext` mahdollistaa myös PDF-tiedostojen tekstisisällön haun. Hakukattavuus kasvaa latauksen mukana. Indeksin voi muodostaa uudelleen olemassa olevista tiedostoista komennolla `bun run mirror reindex`.
 
 ## Pikselivertailu
 
@@ -51,9 +44,9 @@ bun run verify --all --resume --headless --reference=archive --out=reports/corpu
 
 `--warm` avaa paikallisen sivun kerran ennen offline-testiä, jotta sen tallenteet ehtivät levylle. Oletusarvoinen vertailukohde yksittäisille sivuille on julkinen sivusto. Kuvien RGB-dekoodaus vakioidaan molemmille näkymille, sillä Chrome voi pyöristää JPEG-värit eri tavalla verkkosiirron ajoituksen mukaan. `--renderer=native` käyttää Chromen oletusdekoodausta. `--save` säilyttää myös onnistuneiden vertailujen kuvat.
 
-`verify:flows` vertaa myös kansion avaamisen, artikkelin valinnan, kielenvaihdon ja hakutulosten sivutuksen julkiseen sivustoon.
+`verify:flows` vertaa kansion avaamista, artikkelin valintaa ja kielenvaihtoa julkiseen sivustoon. Hakusanalla TwinCAT se tarkistaa paikallisen tulosmäärän, sivutuksen ja artikkeliin siirtymisen ilman verkkoyhteyttä.
 
-Kokoelman tarkistus toistaa Beckhoffin alkuperäiset HTTP-vastaukset Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Se lisää puuttuvat lähdevastaukset latausjonoon. Raportin `passed`, `failed` ja `pending` erottavat vahvistetun tuloksen keskeneräisestä. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
+Kokoelman tarkistus toistaa Beckhoffin alkuperäiset HTTP-vastaukset Chromessa lähdeosoitteilla ja vertaa niitä paikalliseen sovellukseen. Liitteistä verrataan alkuperäisten ja paikallisesti tarjottujen tavujen SHA-256-tiivisteitä, pituuksia ja mediatyyppejä. Puuttuvat lähdevastaukset lisätään latausjonoon. Raportin `passed`, `failed` ja `pending` erottavat vahvistetun tuloksen keskeneräisestä. Kuvaparit, erotuskuvat ja raportit tallentuvat `reports/`-hakemistoon. Keskeytynyt tarkistus jatkuu `--resume`-valinnalla.
 
 ## Tämän työaseman palvelut
 

@@ -6,7 +6,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import mime from "mime";
 import robotsParser from "robots-parser";
 import { db, fileOf, lookup, queueWriter, statistics, transaction } from "../src/mirror/db";
-import { captureSearch } from "../src/mirror/search-snapshots";
+import { load } from "cheerio";
+import { indexArticle, indexHtml, pdfText } from "../src/mirror/search-index";
 import { archive, getResource, readText, SourceError } from "../src/mirror/store";
 import { asSource, keyFor, source } from "../src/mirror/urls";
 
@@ -185,10 +186,23 @@ switch (command) {
     console.log(JSON.stringify(statistics(), null, 2));
     break;
   }
-  case "search": {
-    if (!arg || !rest[0]) throw new Error("Expected en|de and a quoted public search term");
-    const result = await captureSearch(arg, rest[0], rest.slice(1));
-    console.log("Archived the public search response", result.panel.length, "characters");
+  case "reindex": {
+    const keys = db()
+      .prepare(
+        "SELECT key FROM resources WHERE key LIKE '/content/%' AND status=200 AND (type LIKE '%html%' OR type LIKE 'application/pdf%')",
+      )
+      .all();
+    for (const row of keys) {
+      const r = lookup(String(row.key))!;
+      if (r.type.startsWith("application/pdf")) {
+        const pdf = await pdfText(fileOf(r), r.key);
+        transaction(() => indexArticle(r.key, pdf.title, pdf.body));
+      } else {
+        const $ = load(await readText(r));
+        transaction(() => indexHtml(r.key, $));
+      }
+    }
+    console.log("Reindexed", keys.length, "local documents");
     break;
   }
   case "get": {
@@ -201,7 +215,7 @@ switch (command) {
   }
   default:
     console.error(
-      "bun run mirror index | crawl [--limit N] | status | check | search en|de TERM [CONTROL ...] | import DIRECTORY | get /path ...",
+      "bun run mirror index | crawl [--limit N] | status | check | reindex | import DIRECTORY | get /path ...",
     );
     process.exitCode = 2;
 }

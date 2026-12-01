@@ -1,3 +1,4 @@
+import { indexHtml } from "./search-index";
 import { load } from "cheerio";
 import { db, queueWriter } from "./db";
 import { asSource, keyFor, menuPath, siteUrl } from "./urls";
@@ -83,21 +84,8 @@ export function discover(key: string, type: string, body: string) {
     $("enclosure[url]").each((_, el) => add($(el).attr("url"), 20));
   }
   if (base.pathname.startsWith("/content/") && /html/i.test(type)) {
-    const title = $("title").first().text().trim();
     const language = base.pathname.startsWith("/content/1031/") ? "german" : "english";
     add("/" + language + "/menu/menu.php?content=../.." + base.pathname + "&id=&ancRel=1", 35);
-    if (!title) return;
-    $("script,style,noscript").remove();
-    $("p, li, h1, h2, h3, h4, div, td, th, br").after(" ");
-    const contents = $("body").text().replace(/\s+/g, " ").trim();
-    const sql = db();
-    const old = sql.prepare("SELECT article_rowid FROM indexed_articles WHERE key=?").get(key);
-    if (old) sql.prepare("DELETE FROM articles WHERE rowid=?").run(old.article_rowid);
-    const row = sql
-      .prepare("INSERT INTO articles(key,title,body) VALUES(?,?,?)")
-      .run(key, title, contents);
-    sql
-      .prepare("INSERT OR REPLACE INTO indexed_articles VALUES(?,?)")
-      .run(key, row.lastInsertRowid);
+    indexHtml(key, $);
   }
 }

@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { BrowserContext, Page } from "playwright-core";
 import { fileOf, lookup, queueWriter, type Resource } from "../src/mirror/db";
 import { archive } from "../src/mirror/store";
-import { keyFor, siteUrl } from "../src/mirror/urls";
+import { keyFor, searchPage, siteUrl } from "../src/mirror/urls";
 
 export const signature = (r: Resource) => [r.status, r.type, r.digest, r.location || ""].join(" ");
 
@@ -22,7 +22,9 @@ export function originalResponses(context: BrowserContext, mode: string) {
         const url = siteUrl(res.url());
         if (!url || res.request().method() !== "GET") return;
         const key = keyFor(url);
-        if (lookup(key)) return;
+        // The anonymous form and its ASP.NET resources must come from the same
+        // response generation. Only its language selector is sent upstream.
+        if (url.pathname.toLowerCase() !== searchPage && lookup(key)) return;
         const task = (async () => {
           const status = res.status(),
             headers = res.headers();

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, type Frame, type Page } from "playwright-core";
 import { compare, screenshot } from "./pixels";
 import { DatabaseSync } from "node:sqlite";
 import { db, lookup, statistics } from "../src/mirror/db";
+import { attachmentPair, isAttachment } from "./downloads";
 import { originalResponses, signature } from "./reference";
-import { menuPath, source, siteUrl } from "../src/mirror/urls";
+import { menuPath, searchPage, source, siteUrl } from "../src/mirror/urls";
 
 const args = process.argv.slice(2);
 const has = (flag: string) => args.includes(flag);
@@ -57,18 +58,34 @@ const paths = all
   : explicit.length
     ? explicit
     : samples;
-for (const key of paths)
-  if (!key.startsWith("/") || !siteUrl(key)) throw new Error("Expected an InfoSys path: " + key);
+for (const key of paths) {
+  const url = siteUrl(key);
+  if (!key.startsWith("/") || !url) throw new Error("Expected an InfoSys path: " + key);
+  if (
+    reference === "live" &&
+    (url.pathname.toLowerCase() === "/search/solrproxy.aspx" ||
+      (url.pathname.toLowerCase() === searchPage &&
+        [...url.searchParams.keys()].some((k) => k !== "lg" && k !== "id")))
+  )
+    throw new Error("Use verify:flows to test search terms against the local index");
+}
 if (all && !inventory.sitemapPages)
   throw new Error("Import the source sitemaps first: bun run mirror index");
 const awaitingCapture = all
-  ? inventory.sitemapPages - inventory.storedPages - inventory.sourceRedirects
+  ? inventory.sitemapUrls -
+    inventory.storedPages -
+    inventory.storedDownloads -
+    inventory.sourceRedirects
   : 0;
 
+const headless = has("--headless") || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY);
 const browser = await chromium.launch({
   channel: "chrome",
-  args: renderer === "rgb" ? ["--disable-yuv-image-decoding"] : [],
-  headless: has("--headless") || (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY),
+  args: [
+    ...(headless ? ["--enable-gpu"] : []),
+    ...(renderer === "rgb" ? ["--disable-yuv-image-decoding"] : []),
+  ],
+  headless,
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
 });
 const profile = {
@@ -137,6 +154,16 @@ function content(page: Page, key: string) {
   if (name && page.frame({ name })) return page.frame({ name })!;
   return page.frames().find((frame) => frame.name() === "main") || page.mainFrame();
 }
+async function documentLabel(frame: Frame) {
+  return frame.evaluate(
+    () =>
+      document.title.trim() ||
+      document.querySelector("h1,h2,.heading")?.textContent?.trim() ||
+      document.body?.innerText?.trim().slice(0, 120) ||
+      document.querySelector("img[alt]")?.getAttribute("alt") ||
+      "",
+  );
+}
 async function dimensions(frame: Frame) {
   return frame.evaluate(() => {
     const doc = document.scrollingElement || document.documentElement;
@@ -198,8 +225,8 @@ async function pagePair(key: string) {
     const [da, dbox, ta, tb] = await Promise.all([
       dimensions(a),
       dimensions(b),
-      a.title(),
-      b.title(),
+      documentLabel(a),
+      documentLabel(b),
     ]);
     const expected = new URL(a.url()),
       actual = new URL(b.url());
@@ -236,7 +263,7 @@ async function pagePair(key: string) {
           await Promise.all([
             writeFile(name + "-source.png", left),
             writeFile(name + "-local.png", right),
-            ...(diff ? [writeFile(name + "-diff.png", diff)] : []),
+            diff ? writeFile(name + "-diff.png", diff) : rm(name + "-diff.png", { force: true }),
           ]);
         }
       }
@@ -319,7 +346,9 @@ try {
     }
     let item;
     try {
-      item = await pagePair(key);
+      item = isAttachment(key)
+        ? await attachmentPair(key, local, reference, warm)
+        : await pagePair(key);
     } catch (error) {
       item = { key, passed: false, error: String(error) };
     }
