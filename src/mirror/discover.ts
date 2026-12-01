@@ -5,6 +5,7 @@ import { newsLinkPriority, newsPages, rssReferences } from "./feeds";
 import { cssReferences, markupReferences } from "./links";
 import { parseSitemap, sitemapPagePriority } from "./sitemap";
 import { articleMenuKey, menuLinks, navigationPriority, recordMenuLinks } from "./menu";
+import { articlePath, recordPageFiles } from "./page-files";
 import { asSource, attachment, feedEncoding, keyFor, menuPath, siteUrl, source } from "./urls";
 
 // The original language selector replaces the LCID and checks that the
@@ -56,6 +57,7 @@ export function discover(
         .all(target, target);
       for (const row of spellings) queue(String(row.key), priority);
     }
+    return target;
   }
 
   if (/^\/(?:content\/\d+\/)?sitemap\d*\.xml$/i.test(base.pathname)) {
@@ -74,10 +76,15 @@ export function discover(
   if (!/html|xml|svg/i.test(type)) return;
   const $ = load(body, { xml: /xml|svg/i.test(type) && !/html/i.test(type) });
   if (status === 200 && menuPath.test(base.pathname)) recordMenuLinks(menuLinks(base.pathname, $));
+  const needed =
+    status === 200 && articlePath.test(key) && /html/i.test(type) ? new Set<string>() : undefined;
   const documentUrl = markupReferences(
     $,
     base,
-    visit,
+    (url, priority) => {
+      const target = visit(url, priority);
+      if (target && priority <= 6) needed?.add(target);
+    },
     newsPages.includes(key) ? newsLinkPriority : 30,
   );
   $("meta[http-equiv]").each((_, el) => {
@@ -108,11 +115,17 @@ export function discover(
       $("script[src]")
         .toArray()
         .some((el) => siteUrl($(el).attr("src")!, documentUrl)?.pathname === "/includes/styles.js");
+    const menuPathname = "/" + language + "/menu/menu.php";
+    const selected = articleMenuKey(menuPathname, base.pathname);
     if (opensFrames) {
       const wrapper = language === "german" ? "/index.php" : "/english.php";
       add(wrapper + "?" + new URLSearchParams({ content: ".." + base.pathname, id: "" }), 5);
+      needed?.add(wrapper);
+      needed?.add(menuPathname);
+      needed?.add(selected);
     }
-    add(articleMenuKey("/" + language + "/menu/menu.php", base.pathname), opensFrames ? 6 : 35);
+    add(selected, opensFrames ? 6 : 35);
+    if (needed) recordPageFiles(key, needed);
     if (status === 200 && !linksOnly) {
       indexHtml(key, $);
       queuePublishedTranslation(key);

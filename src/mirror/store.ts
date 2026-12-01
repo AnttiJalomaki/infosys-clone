@@ -20,6 +20,7 @@ import {
 import { indexArticle, pdfText, removeArticle } from "./search-index";
 import { discover } from "./discover";
 import { indexMenu } from "./menu";
+import { articlePath, forgetPageFiles, resolvePageFile } from "./page-files";
 import {
   anonymousSearchReference,
   asSource,
@@ -160,7 +161,10 @@ export async function archive(
             )
             .get(key)
         : undefined;
+    const previous = lookup(key);
     recordResource({ key, status, type, location, ...blob });
+    resolvePageFile(key, previous);
+    if (articlePath.test(key) && (status !== 200 || !/html/i.test(type))) forgetPageFiles(key);
     indexMenu(key, status === 200 && /html/i.test(type) ? text : undefined, version);
     if (text !== undefined)
       discover(key, type, text, status, {

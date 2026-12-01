@@ -35,6 +35,46 @@ test("an isolated offline archive", async (t) => {
   const request = (url: string, options?: RequestInit) => serve(new Request(local + url, options));
   const check = (key: string) => responsePair(key, local, "archive", false);
 
+  await t.test("the final shared file opens both articles and follows redirects", async () => {
+    const { lastFileToCapture } = await import("../src/mirror/page-files");
+    const { indexPageFileBatch } = await import("../scripts/page-files");
+    const sql = db();
+    const base = "/content/1033/page-files/";
+    const put = (key: string, text: string, status = 200) =>
+      archive(base + key, Readable.from([text]), "text/html", status);
+    const count = (name: string) => sql.prepare("SELECT missing FROM page_files WHERE page=?")
+      .get(base + name)?.missing;
+    await put("one.html", '<img src="diagram.png"><a href="other.html">Another page</a>');
+    await put("two.html", '<img src="diagram.png"><img src="redirect.png"><img src="diagram.png">');
+    await archive(base + "redirect.png", Readable.from([]), "text/plain", 302, "diagram.png");
+    assert.equal(count("one.html"), 1);
+    assert.equal(count("two.html"), 1);
+    assert.equal(lastFileToCapture(Date.now())?.key, base + "diagram.png");
+    sql.prepare("UPDATE queue SET available=? WHERE key=?").run(Date.now() + 60_000, base + "diagram.png");
+    assert.equal(lastFileToCapture(Date.now()), undefined);
+    sql.prepare("UPDATE queue SET available=0 WHERE key=?").run(base + "diagram.png");
+    await archive(base + "diagram.png", Readable.from(["png"]), "image/png");
+    assert.equal(count("one.html"), 0);
+    assert.equal(count("two.html"), 0);
+    await archive(base + "redirect.png", Readable.from([]), "text/plain", 302, "new.png");
+    while (await indexPageFileBatch()) { /* drain the backfill */ }
+    assert.equal(count("one.html"), 0);
+    assert.equal(count("two.html"), 1);
+    assert.equal(lastFileToCapture(Date.now())?.key, base + "new.png");
+    await archive(base + "new.png", Readable.from(["new png"]), "image/png");
+    assert.equal(count("two.html"), 0);
+    await put("one.html", '<a href="example.zip">Download</a>');
+    assert.equal(count("one.html"), 1);
+    const page = base + "one.html";
+    sql.prepare("DELETE FROM page_files WHERE page=?").run(page);
+    sql.prepare("DELETE FROM missing_files WHERE page=?").run(page);
+    assert.ok(await indexPageFileBatch());
+    assert.equal(lastFileToCapture(Date.now())?.key, base + "example.zip");
+    await put("one.html", "<title>Gone</title>", 410);
+    assert.equal(count("one.html"), undefined);
+    assert.equal(lastFileToCapture(Date.now()), undefined);
+  });
+
   await t.test(
     "snapshot imports yield to live captures, leases and new sitemap dates",
     async () => {

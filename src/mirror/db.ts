@@ -24,6 +24,18 @@ export function db() {
       WHERE key NOT GLOB '*.htm' AND key NOT GLOB '*.html';
     CREATE TABLE IF NOT EXISTS revalidations (key TEXT PRIMARY KEY, version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS resource_revisions (key TEXT PRIMARY KEY, version TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS page_files (
+      page TEXT PRIMARY KEY, digest TEXT NOT NULL, missing INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_files_one ON page_files(page) WHERE missing=1;
+    CREATE TABLE IF NOT EXISTS missing_files (
+      page TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY(page,file)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS missing_files_by_file ON missing_files(file);
+    CREATE TABLE IF NOT EXISTS captured_file_uses (
+      page TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY(page,file)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS captured_uses_by_file ON captured_file_uses(file);
     CREATE TABLE IF NOT EXISTS public_snapshots (
       key TEXT PRIMARY KEY, source_url TEXT NOT NULL, archive_url TEXT NOT NULL,
       snapshot_at TEXT NOT NULL, last_modified TEXT NOT NULL, payload_sha1 TEXT NOT NULL,
@@ -164,6 +176,13 @@ export function statistics() {
           FROM sitemap s LEFT JOIN resources r ON r.key=s.key)`,
     )
     .get()!;
+  const files = db()
+    .prepare(
+      `SELECT count(*) FILTER (WHERE p.missing=0) AS complete, count(*) FILTER (WHERE p.missing=1) AS one
+       FROM page_files p JOIN resources r ON r.key=p.page AND r.digest=p.digest
+       JOIN sitemap s ON s.key=p.page WHERE p.missing IN (0,1)`,
+    )
+    .get()!;
   return {
     sitemapCheckedAt: checkedAt ? new Date(Number(checkedAt)).toISOString() : null,
     sitemapUrls: Number(counts.urls),
@@ -171,6 +190,8 @@ export function statistics() {
     sitemapDownloads: Number(counts.downloads),
     storedPages: Number(counts.storedPages),
     storedDownloads: Number(counts.storedDownloads),
+    pagesWithAllDirectFiles: Number(files.complete),
+    pagesMissingOneDirectFile: Number(files.one),
     pagesAwaitingSnapshotConfirmation: one(
       "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL AND (key LIKE '%.htm' OR key LIKE '%.html')",
     ),

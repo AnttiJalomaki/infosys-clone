@@ -23,6 +23,8 @@ import { asSource, downloadSource, keyFor, source } from "../src/mirror/urls";
 import { indexCapturedMenus } from "../src/mirror/menu";
 import { revisitAttachmentLinks } from "./attachments";
 import { revisitPublishedNews } from "./feeds";
+import { indexPageFileBatch } from "./page-files";
+import { lastFileToCapture } from "../src/mirror/page-files";
 import { queueManualStartPages, refreshSitemaps } from "./sitemaps";
 
 const seeds = [
@@ -143,7 +145,7 @@ async function updateIndex(robots: Awaited<ReturnType<typeof rules>>) {
 
 // The timestamp and the queue lease are shared by all mirror processes.
 // A terminated job can be resumed once its short lease expires.
-function claim(delay: number, indexOnly: boolean) {
+function claim(delay: number, indexOnly: boolean, preferLastFile: boolean) {
   return transaction(() => {
     const sql = db();
     const now = Date.now();
@@ -152,9 +154,9 @@ function claim(delay: number, indexOnly: boolean) {
     const scope = indexOnly
       ? "AND (key='/sitemap.xml' OR key GLOB '/content/[0-9]*/sitemap*.xml')"
       : "";
-    const next = sql
+    let next = sql
       .prepare(
-        `SELECT key, attempts FROM queue WHERE available<=? ${scope} ORDER BY priority, rowid LIMIT 1`,
+        `SELECT key,attempts,priority FROM queue WHERE available<=? ${scope} ORDER BY priority, rowid LIMIT 1`,
       )
       .get(now);
     if (!next) {
@@ -162,6 +164,8 @@ function claim(delay: number, indexOnly: boolean) {
       return row?.at ? { wait: Math.min(60_000, Math.max(100, Number(row.at) - now)) } : {};
     }
     const leaseUntil = now + crawlLeaseMs;
+    if (preferLastFile && !indexOnly && Number(next.priority) > 0)
+      next = lastFileToCapture(now) ?? next;
     sql.prepare("UPDATE queue SET available=? WHERE key=?").run(leaseUntil, next.key);
     setTime("crawl-next", now + delay);
     const version = sql
@@ -240,6 +244,7 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
   }
   let nextIndexCheck = settingTime("sitemaps-checked") + day;
   let checkWhenIdle = true;
+  let backfillAt = fullCrawl ? 0 : Infinity;
   const transfers = new Set<Promise<void>>();
   while (count < limit) {
     if (transfers.size >= 4) await Promise.race(transfers);
@@ -254,7 +259,18 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
         nextIndexCheck = Math.max(Date.now() + 15 * 60_000, settingTime("crawl-backoff"));
       }
     }
-    const task = claim(robots.delay, indexOnly);
+    // Reserve every third start for the ordinary queue so large manuals
+    // continue to fill in while single missing files open other articles.
+    const task = claim(robots.delay, indexOnly, count % 3 !== 2);
+    if (
+      Date.now() >= backfillAt &&
+      !("key" in task) &&
+      (!("wait" in task) || Number(task.wait) > 200)
+    ) {
+      const more = await indexPageFileBatch();
+      backfillAt = more ? 0 : Date.now() + 300_000;
+      continue;
+    }
     if ("wait" in task) {
       // A completed transfer can discover work before the next outstanding lease expires.
       const timer = new AbortController();
