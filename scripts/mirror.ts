@@ -346,6 +346,11 @@ async function crawl(indexOnly: boolean, limit: number, watch = false) {
 
 const [command, arg, ...rest] = process.argv.slice(2);
 switch (command) {
+  case "images": {
+    const { collectPublicImages } = await import("./public-archives");
+    console.log(JSON.stringify(await collectPublicImages()));
+    break;
+  }
   case "snapshots": {
     const { collectPublicArchives } = await import("./public-archives");
     const totals = await collectPublicArchives();
@@ -451,7 +456,7 @@ switch (command) {
   }
   default:
     console.error(
-      "bun run mirror index | crawl [--limit N] | watch | snapshots | status | check | reindex | import DIRECTORY | get /path ...",
+      "bun run mirror index | crawl [--limit N] | watch | snapshots | images | status | check | reindex | import DIRECTORY | get /path ...",
     );
     process.exitCode = 2;
 }

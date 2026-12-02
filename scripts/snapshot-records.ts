@@ -7,6 +7,7 @@ export interface SnapshotRecord {
   url: string;
   timestamp: string;
   digest: string;
+  mime?: string;
   filename?: string;
   offset?: string;
   length?: string;

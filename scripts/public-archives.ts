@@ -246,7 +246,7 @@ async function cached(name: string, get: () => Promise<SnapshotRecord[]>, maxAge
   return records;
 }
 
-async function waybackIndex() {
+async function waybackIndex(images = false) {
   const query = new URL(cdx);
   query.search = new URLSearchParams({
     url: "infosys.beckhoff.com/content/*",
@@ -255,20 +255,30 @@ async function waybackIndex() {
     pageSize: "8",
     showNumPages: "true",
   }).toString();
+  if (images) query.searchParams.append("filter", "mimetype:image/.*");
   const result = (await download(query.href)).data.toString().trim();
   if (!/^\d+$/.test(result)) throw new Error("Invalid Wayback page count");
   query.searchParams.delete("showNumPages");
   query.searchParams.set("output", "json");
-  query.searchParams.set("fl", "timestamp,original,digest");
+  const fields = images ? "timestamp,original,digest,mimetype" : "timestamp,original,digest";
+  query.searchParams.set("fl", fields);
   const records: SnapshotRecord[] = [];
   for (let page = 0; page < Number(result); page++) {
     query.searchParams.set("page", String(page));
     const rows = JSON.parse((await download(query.href)).data.toString());
-    if (!Array.isArray(rows) || rows[0]?.join(",") !== "timestamp,original,digest")
+    if (!Array.isArray(rows) || rows[0]?.join(",") !== fields)
       throw new Error("Invalid Wayback index page");
-    for (const [timestamp, url, digest] of rows.slice(1)) records.push({ timestamp, url, digest });
+    for (const [timestamp, url, digest, mime] of rows.slice(1))
+      records.push({ timestamp, url, digest, mime });
   }
   return records;
+}
+
+export async function collectPublicImages() {
+  if (process.env.INFOSYS_OFFLINE === "1") throw new Error("Image imports require a connection");
+  await mkdir(cache, { recursive: true });
+  const { importImages } = await import("./public-images");
+  return importImages(await cached("wayback-images", () => waybackIndex(true), 86_400_000));
 }
 
 async function readRecord(record: SnapshotRecord, lastmod: string) {
@@ -392,6 +402,9 @@ export async function collectPublicArchives() {
     }
   }
   await Promise.all([
+    attempt("Wayback images", async () => {
+      console.log("Public images", JSON.stringify(await collectPublicImages()));
+    }),
     attempt("Wayback", async () => {
       await collect(await cached("wayback", waybackIndex, 86400000), 2, "Wayback");
     }),

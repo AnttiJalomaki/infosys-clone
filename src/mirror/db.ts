@@ -41,6 +41,10 @@ export function db() {
       snapshot_at TEXT NOT NULL, last_modified TEXT NOT NULL, payload_sha1 TEXT NOT NULL,
       snapshot_digest TEXT NOT NULL, confirmed_at TEXT, origin_digest TEXT
     );
+    CREATE TABLE IF NOT EXISTS public_image_references (
+      key TEXT PRIMARY KEY, page TEXT NOT NULL, page_digest TEXT NOT NULL,
+      page_lastmod TEXT NOT NULL, witness_url TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS menu_sources (source_key TEXT PRIMARY KEY, node_key TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS menu_sources_by_node ON menu_sources(node_key);
     CREATE TABLE IF NOT EXISTS menu_occurrences (
@@ -198,6 +202,9 @@ export function statistics() {
     ),
     downloadsAwaitingSnapshotConfirmation: one(
       "SELECT count(*) n FROM public_snapshots WHERE confirmed_at IS NULL AND (key LIKE '%.zip' OR key LIKE '%.pdf')",
+    ),
+    imagesAwaitingSnapshotConfirmation: one(
+      "SELECT count(*) n FROM public_image_references JOIN public_snapshots USING(key) WHERE confirmed_at IS NULL",
     ),
     sourceRedirects: Number(counts.redirects),
     unavailableSitemapUrls: Number(counts.unavailable),

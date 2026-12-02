@@ -76,13 +76,19 @@ export async function storeBlob(stream: Readable, inspect?: (file: string) => Pr
   }
 }
 
-export interface PublicSnapshot {
+export interface ImageReference {
+  page: string;
+  digest: string;
+  lastmod: string;
+  witnessUrl: string;
+}
+
+export type PublicSnapshot = {
   sourceUrl: string;
   archiveUrl: string;
   snapshotAt: string;
-  lastModified: string;
   payloadSha1: string;
-}
+} & ({ lastModified: string; image?: never } | { image: ImageReference; lastModified?: never });
 
 export class SupersededSnapshot extends Error {}
 
@@ -126,8 +132,18 @@ export async function archive(
     if (snapshot) {
       const current = lookup(key);
       if (current) return current;
-      const published = db().prepare("SELECT lastmod FROM sitemap WHERE key=?").get(key);
-      const lastmod = new Date(snapshot.lastModified).toISOString().slice(0, 10);
+      const image = snapshot.image;
+      const published = image
+        ? db()
+            .prepare(
+              `SELECT s.lastmod FROM missing_files m JOIN page_files p ON p.page=m.page
+               JOIN resources r ON r.key=p.page AND r.digest=p.digest
+               JOIN sitemap s ON s.key=p.page
+               WHERE m.file=? AND m.page=? AND p.digest=? AND r.status=200`,
+            )
+            .get(key, image.page, image.digest)
+        : db().prepare("SELECT lastmod FROM sitemap WHERE key=?").get(key);
+      const lastmod = image?.lastmod ?? new Date(snapshot.lastModified!).toISOString().slice(0, 10);
       const active = db()
         .prepare("SELECT 1 FROM queue WHERE key=? AND available>?")
         .get(key, Date.now());
@@ -193,10 +209,17 @@ export async function archive(
           snapshot.sourceUrl,
           snapshot.archiveUrl,
           snapshot.snapshotAt,
-          snapshot.lastModified,
+          // CDX records the image digest and MIME, without an HTTP Last-Modified header.
+          snapshot.lastModified ?? "",
           snapshot.payloadSha1,
           blob.digest,
         );
+      if (snapshot.image) {
+        const { page, digest, lastmod, witnessUrl } = snapshot.image;
+        db()
+          .prepare("INSERT INTO public_image_references VALUES(?,?,?,?,?)")
+          .run(key, page, digest, lastmod, witnessUrl);
+      }
       // Check a stable sample against Beckhoff immediately. The rest keep a
       // live confirmation queued behind uncaptured articles and ahead of frames.
       queueRevision(key, generation, Number.parseInt(blob.digest.slice(0, 2), 16) < 4 ? 0 : 55);
